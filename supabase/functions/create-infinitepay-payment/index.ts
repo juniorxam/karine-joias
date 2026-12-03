@@ -147,6 +147,8 @@ Deno.serve(async (req) => {
         single_payment: true,
         valid_until: expiresAt.toISOString(),
         payment_methods_enabled: ["credit_card", "pix"],
+        // The invoice already includes store coupons; InfinitePay applies this only when Pix is selected.
+        discounts: { pix: 5 },
       },
     };
     const requestLink = (payload: object) => fetch("https://api.checkout.infinitepay.io/links", {
