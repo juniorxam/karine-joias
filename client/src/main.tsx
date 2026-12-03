@@ -1,9 +1,20 @@
-import { Component, type ErrorInfo, type ReactNode } from "react";
+import { Component, lazy, Suspense, type ErrorInfo, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { Toaster } from "sonner";
-import App from "./App";
+import Storefront from "./Storefront";
 import "./index.css";
 import "./storefront-ui.css";
+
+// Public visitors should not download the private dashboards and their dependencies.
+const PrivateApp = lazy(() => import("./App"));
+const initialUrl = new URL(window.location.href);
+const initialAuthType = new URLSearchParams(initialUrl.hash.replace(/^#/, "")).get("type")
+  || initialUrl.searchParams.get("type");
+const isPrivateEntry = initialUrl.pathname.startsWith("/vendedora")
+  || initialUrl.pathname.startsWith("/gestao")
+  || initialAuthType === "invite"
+  || initialAuthType === "signup"
+  || initialAuthType === "recovery";
 
 type Props = { children: ReactNode };
 type State = { hasError: boolean };
@@ -44,7 +55,9 @@ class AppErrorBoundary extends Component<Props, State> {
 
 createRoot(document.getElementById("root")!).render(
   <AppErrorBoundary>
-    <App />
+    {isPrivateEntry
+      ? <Suspense fallback={<div className="auth-shell"><p className="auth-description" role="status">Carregando…</p></div>}><PrivateApp /></Suspense>
+      : <Storefront />}
     <Toaster position="bottom-right" />
   </AppErrorBoundary>,
 );
