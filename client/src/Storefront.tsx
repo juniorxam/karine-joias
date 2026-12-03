@@ -35,6 +35,10 @@ const productTypeDefinitions = [
   { key: "pingente", label: "Pingentes", terms: ["pingente"] },
 ] as const;
 const normalizeCatalogText = (value: string) => value.toLocaleLowerCase("pt-BR").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+const matchesCatalogCategory = (product: CatalogProduct, category: string) =>
+  category === "Todas" || (category === "Prata 925"
+    ? /\bprata[\s-]*925\b/.test(normalizeCatalogText(product.material || ""))
+    : product.category === category);
 const getProductType = (product: CatalogProduct) => {
   if (product.productType) {
     const structured = normalizeCatalogText(product.productType);
@@ -101,13 +105,12 @@ function readCheckoutDraft(): { customer: Customer; shipping: Shipping; couponCo
 }
 
 
-function localDayKey(){const now=new Date();return now.getFullYear()+"-"+String(now.getMonth()+1).padStart(2,"0")+"-"+String(now.getDate()).padStart(2,"0")}
-function FirstPurchasePopup({eligible}:{eligible:boolean}){
-  const [open,setOpen]=useState(false);
-  const shownKey="violetta-first-purchase-popup-last-shown";
-  useEffect(()=>{if(!eligible){setOpen(false);return;}const today=localDayKey();if(localStorage.getItem(shownKey)===today)return;const timer=window.setTimeout(()=>{localStorage.setItem(shownKey,today);setOpen(true);},4500);return()=>window.clearTimeout(timer);},[eligible]);
-  if(!eligible||!open)return null;
-  return <div className="first-purchase-overlay" role="dialog" aria-modal="true"><div className="first-purchase-popup"><button className="first-purchase-close" type="button" onClick={()=>setOpen(false)} aria-label="Fechar"><X size={18}/></button><div className="first-purchase-icon">🎁</div><p className="first-purchase-kicker">UM MIMO ESPECIAL PARA VOCÊ</p><h2>Ganhe 10% OFF na primeira compra</h2><p className="first-purchase-subtitle">Crie sua conta e complete seu cadastro com WhatsApp e CPF antes de pagar. Seu cupom é vinculado ao CPF e não expira.</p><a className="first-purchase-submit" href="/minha-conta">COMPLETAR MEU CADASTRO <ArrowRight size={16}/></a><small className="first-purchase-privacy">Um benefício por CPF, mesmo que você tenha outros e-mails ou números de WhatsApp.</small></div></div>;
+function FirstPurchaseNotice() {
+  return <div className="store-welcome-notice">
+    <Tag size={16} aria-hidden="true"/>
+    <p><strong>10% OFF na primeira compra</strong><span>Libere seu cupom ao completar o cadastro com CPF e WhatsApp.</span></p>
+    <a href="/minha-conta">Liberar meu cupom <ArrowRight size={14} aria-hidden="true"/></a>
+  </div>;
 }
 export default function Storefront() {
   const [products, setProducts] = useState<CatalogProduct[]>([]);
@@ -439,7 +442,7 @@ export default function Storefront() {
     }));
   }, [checkoutDraft]);
 
-  const availableCategories = useMemo(() => ["Todas", ...categories.filter(item => products.some(product => product.category === item))], [products]);
+  const availableCategories = useMemo(() => ["Todas", ...["Prata 925", ...categories].filter(item => products.some(product => matchesCatalogCategory(product, item)))], [products]);
   const availableProductTypes = useMemo(
     () => productTypeDefinitions.filter(type => products.some(product => getProductType(product) === type.key)),
     [products],
@@ -447,10 +450,10 @@ export default function Storefront() {
 
   const filtered = useMemo(() => {
     const matchingProducts = products.filter((product) => {
-      const matchesCategory = category === "Todas" || product.category === category;
+      const matchesCategory = matchesCatalogCategory(product, category);
       const matchesType = typeFilter === "todos" || getProductType(product) === typeFilter;
-      const text = `${product.name} ${product.material} ${product.category}`.toLowerCase();
-      return matchesCategory && matchesType && text.includes(query.toLowerCase());
+      const text = normalizeCatalogText(`${product.name} ${product.material} ${product.category}`);
+      return matchesCategory && matchesType && text.includes(normalizeCatalogText(query.trim()));
     });
 
     // “Relevância” preserva a ordem já definida pelo catálogo público.
@@ -492,11 +495,13 @@ export default function Storefront() {
   const giftIds = new Set(giftProducts.map(product => String(product.id)));
   const usedHomeProductIds = new Set([...Array.from(launchIds), ...Array.from(bestSellerIds), ...Array.from(featuredIds), ...Array.from(giftIds)]);
   const latest = [...products].filter(product => !usedHomeProductIds.has(String(product.id))).sort((a,b) => (b.isNew ? 1 : 0) - (a.isNew ? 1 : 0) || (a.sortOrder ?? 0) - (b.sortOrder ?? 0)).slice(0, 8);
-  const categoryCards = [
-    { name: "Joias", label: "Joias", icon: "✦", imageUrl: products.find(product => product.category === "Joias" && product.imageUrl)?.imageUrl },
-    { name: "Semi-joias", label: "Semi-joias", icon: "◇", imageUrl: products.find(product => product.category === "Semi-joias" && product.imageUrl)?.imageUrl },
-    { name: "Acessórios", label: "Acessórios", icon: "◌", imageUrl: products.find(product => product.category === "Acessórios" && product.imageUrl)?.imageUrl },
-  ];
+  const categoryIcons: Record<string, string> = { "Prata 925": "✦", "Joias": "✧", "Semi-joias": "◇", "Acessórios": "◌" };
+  const categoryCards = availableCategories.slice(1).map(name => ({
+    name, label: name, icon: categoryIcons[name],
+    imageUrl: products.find(product => matchesCatalogCategory(product, name) && product.imageUrl)?.imageUrl,
+  }));
+  const showCategories = (storefrontSettings?.category_enabled ?? true) && categoryCards.length > 0;
+  const freeShippingThreshold = Number(storefrontSettings?.shipping_palmas_free_above);
   const quickSubcategories = Array.isArray(storefrontSettings?.quick_categories) && storefrontSettings.quick_categories.length ? storefrontSettings.quick_categories : ["Anéis", "Brincos", "Colares", "Pulseiras", "Conjuntos", "Presentes"];
   const homeSectionOrder = Array.isArray(storefrontSettings?.home_section_order) && storefrontSettings.home_section_order.length ? storefrontSettings.home_section_order : ["launches", "quick_categories", "best_sellers", "collection_banner", "latest", "gifts"];
   const sectionStyle = (key: string) => ({ order: Math.max(0, homeSectionOrder.indexOf(key)) });
@@ -708,6 +713,25 @@ export default function Storefront() {
     setView("checkout");
   };
 
+  const freeShippingGap = Math.max(0, Math.round(freeShippingThreshold * 100) - Math.round(subtotal * 100)) / 100;
+  const cartDrawer = (cartOpen && <div className="store-cart-backdrop" onClick={() => setCartOpen(false)}><aside className="store-cart-drawer" onClick={e => e.stopPropagation()} aria-label="Carrinho de compras">
+      <div className="store-cart-drawer-head"><div><p className="store-kicker">SEU PEDIDO</p><h2>Carrinho</h2></div><button onClick={() => setCartOpen(false)} aria-label="Fechar carrinho"><X size={19}/></button></div>
+      {!cartReady ? <div className="store-cart-empty" role="status">
+        <p>{cartSyncError ? "Não foi possível sincronizar o carrinho." : "Sincronizando carrinho…"}</p>
+        {cartSyncError && <button className="store-primary-cta" type="button" onClick={() => void refreshCart()}>Tentar novamente</button>}
+      </div> : cart.length ? <>
+        <div className="store-cart-items">{cart.map(item => <div className="store-cart-item" key={item.id}>
+          <button type="button" className="store-cart-thumb" aria-label={`Ver ${item.name}`} onClick={() => { setCartOpen(false); openProduct(item); }} style={item.imageUrl ? {backgroundImage:`url(${item.imageUrl})`} : undefined}>{!item.imageUrl && <Gem size={24}/>}</button>
+          <div className="store-cart-item-copy"><button onClick={() => { setCartOpen(false); openProduct(item); }}><strong>{item.name}</strong></button><small>{item.material}</small>{!ownsCurrentReservation && cartStockNotice(item) && <p className="cart-stock-notice" role="status">{cartStockNotice(item)}</p>}<div className="store-cart-item-row"><div className="qty-controls"><button onClick={() => changeQty(item.id,-1)} aria-label="Diminuir">−</button><span>{item.quantity}</span><button onClick={() => changeQty(item.id,1)} aria-label="Aumentar" disabled={item.quantity >= Math.min(item.stock ?? 0, 20)}>+</button></div><b>{!ownsCurrentReservation && cartStockNotice(item) ? "Fora do subtotal" : formatMoney(item.price * item.quantity)}</b></div><button type="button" className="store-cart-remove" aria-label={`Remover ${item.name}`} onClick={() => removeFromCart(item.id)}>Remover</button></div>
+        </div>)}</div>
+        <div className="store-cart-summary"><div><span>Subtotal</span><strong>{formatMoney(subtotal)}</strong></div><small>Frete e descontos são confirmados no checkout.</small>
+          {storefrontSettings?.shipping_palmas_enabled && freeShippingThreshold > 0 && <p className="store-shipping-progress">
+            <Truck size={16} aria-hidden="true"/>
+            <span><strong>Frete grátis em Palmas</strong><br/>{freeShippingGap > 0 ? `Faltam ${formatMoney(freeShippingGap)} no subtotal.` : "Seu subtotal atingiu o mínimo."} Confirme se o endereço é atendido no checkout.</span>
+          </p>}<small><strong>Entrega em Palmas:</strong> até 11h, previsão para o mesmo dia útil; após 11h, próximo dia útil, sujeita à confirmação do pagamento.</small><CartGiftProgress missions={giftMissions} netSubtotal={subtotal - merchandiseDiscount(subtotal, appliedCoupon)} products={products} contribution={price => price - merchandiseDiscount(subtotal + price, appliedCoupon) + merchandiseDiscount(subtotal, appliedCoupon)} cartIds={new Set(cart.map(item => String(item.id)))} onAdd={addToCart} />{cartHasStockIssue && !ownsCurrentReservation && <p className="cart-stock-notice">Remova os itens indisponíveis ou ajuste as quantidades para finalizar.</p>}<button className="store-primary-cta" disabled={checkoutBlocked} onClick={() => { setCartOpen(false); goCheckout(); }}>Finalizar compra <ArrowRight size={16}/></button><button className="store-cart-whatsapp" onClick={() => askAboutCart(cart)}><MessageCircle size={14}/> Falar sobre o pedido</button><button className="store-cart-continue" onClick={() => setCartOpen(false)}>Continuar comprando</button></div>
+      </> : <div className="store-cart-empty"><ShoppingBag size={30}/><h3>Seu carrinho está vazio.</h3><p>Escolha uma peça especial para começar.</p><button className="store-primary-cta" onClick={() => { setCartOpen(false); if (view !== "store") backToStore(); }}>Ver coleção <ArrowRight size={15}/></button></div>}
+    </aside></div>);
+
   if (view === "account") {
     return <CustomerAccount onBack={() => {
       if (returnToCheckoutRef.current) {
@@ -725,7 +749,7 @@ export default function Storefront() {
 
   if (view === "product") {
     if (!selectedProduct) return <div className="storefront success-page"><main className="success-card"><p className="store-kicker">PEÇA NÃO ENCONTRADA</p><h1>Essa peça não está disponível.</h1><button className="store-primary-cta" onClick={backToStore}>Voltar para a loja <ArrowRight size={16}/></button></main></div>;
-    return <ProductDetail key={String(selectedProduct.id)} product={selectedProduct} relatedProducts={[...products.filter(product => String(product.id) !== String(selectedProduct.id) && product.category === selectedProduct.category), ...products.filter(product => String(product.id) !== String(selectedProduct.id) && product.category !== selectedProduct.category)].slice(0, 4)} onBack={backToStore} onAdd={(quantity) => addToCartQuantity(selectedProduct, quantity)} onBuyNow={(quantity) => buyNowQuantity(selectedProduct, quantity)} onCheckout={goCheckout} onCart={openCart} onAsk={askAbout} onRelatedOpen={openProduct} onRelatedAdd={addToCart} onRelatedBuyNow={buyNow} onRelatedAsk={askAbout} />;
+    return <ProductDetail key={String(selectedProduct.id)} product={selectedProduct} relatedProducts={[...products.filter(product => String(product.id) !== String(selectedProduct.id) && product.category === selectedProduct.category), ...products.filter(product => String(product.id) !== String(selectedProduct.id) && product.category !== selectedProduct.category)].slice(0, 4)} onBack={backToStore} onAdd={(quantity) => addToCartQuantity(selectedProduct, quantity)} onBuyNow={(quantity) => buyNowQuantity(selectedProduct, quantity)} onCheckout={goCheckout} onCart={openCart} onAsk={askAbout} onRelatedOpen={openProduct} onRelatedAdd={addToCart} onRelatedBuyNow={buyNow} onRelatedAsk={askAbout} cartCount={cartCount} cartDrawer={cartDrawer} />;
   }
 
   if (view === "checkout" && !cart.length) {
@@ -772,7 +796,7 @@ export default function Storefront() {
     }} onReview={submitReview} paymentLoading={paymentLoading} trackingLoading={trackingLoading} />;
   }
 
-  return <div className={`storefront violetta-theme-${layout?.decorations!==false&&["christmas","newyear","romantic"].includes(layout?.theme||"")?layout?.theme:"original"}`} style={{...(layout?.background?{"--violetta-bg":layout.background}:{}),...(layout?.primary?{"--violetta-primary":layout.primary}:{}),fontFamily:layout?.font==="modern"?"Arial, sans-serif":layout?.font==="soft"?"Trebuchet MS, sans-serif":undefined} as React.CSSProperties}><FirstPurchasePopup eligible={view === "store" && customerAuthResolved && !customerSignedIn && firstPurchaseCheckComplete && !hasMadeFirstPurchase}/>
+  return <div className={`storefront violetta-theme-${layout?.decorations!==false&&["christmas","newyear","romantic"].includes(layout?.theme||"")?layout?.theme:"original"}`} style={{...(layout?.background?{"--violetta-bg":layout.background}:{}),...(layout?.primary?{"--violetta-primary":layout.primary}:{}),fontFamily:layout?.font==="modern"?"Arial, sans-serif":layout?.font==="soft"?"Trebuchet MS, sans-serif":undefined} as React.CSSProperties}>
     <header className="store-header">
       <a className="store-logo" href="/loja" onClick={(e) => { e.preventDefault(); backToStore(); }}>
         <img className="store-logo-image" src={logoSrc} alt="Violetta Prata 925 e Semijoias" />
@@ -781,7 +805,7 @@ export default function Storefront() {
       <nav className={menuOpen ? "store-nav open" : "store-nav"}>
         <a href="#novidades" onClick={() => setMenuOpen(false)}>Novidades</a>
         <a href="#mais-vendidos" onClick={() => setMenuOpen(false)}>Mais vendidos</a>
-        <a href="#categorias" onClick={() => setMenuOpen(false)}>Categorias</a>
+        {showCategories && <a href="#categorias" onClick={() => setMenuOpen(false)}>Categorias</a>}
         <a href="#presentes" onClick={() => setMenuOpen(false)}>Presentes</a>
         <a href="#contato" onClick={() => setMenuOpen(false)}>Atendimento</a>
       </nav>      <div className="store-header-actions">
@@ -793,21 +817,11 @@ export default function Storefront() {
       </div>
     </header>
 
-    {cartOpen && <div className="store-cart-backdrop" onClick={() => setCartOpen(false)}><aside className="store-cart-drawer" onClick={e => e.stopPropagation()} aria-label="Carrinho de compras">
-      <div className="store-cart-drawer-head"><div><p className="store-kicker">SEU PEDIDO</p><h2>Carrinho</h2></div><button onClick={() => setCartOpen(false)} aria-label="Fechar carrinho"><X size={19}/></button></div>
-      {!cartReady ? <div className="store-cart-empty" role="status">
-        <p>{cartSyncError ? "Não foi possível sincronizar o carrinho." : "Sincronizando carrinho…"}</p>
-        {cartSyncError && <button className="store-primary-cta" type="button" onClick={() => void refreshCart()}>Tentar novamente</button>}
-      </div> : cart.length ? <>
-        <div className="store-cart-items">{cart.map(item => <div className="store-cart-item" key={item.id}>
-          <button type="button" className="store-cart-thumb" aria-label={`Ver ${item.name}`} onClick={() => { setCartOpen(false); openProduct(item); }} style={item.imageUrl ? {backgroundImage:`url(${item.imageUrl})`} : undefined}>{!item.imageUrl && <Gem size={24}/>}</button>
-          <div className="store-cart-item-copy"><button onClick={() => { setCartOpen(false); openProduct(item); }}><strong>{item.name}</strong></button><small>{item.material}</small>{!ownsCurrentReservation && cartStockNotice(item) && <p className="cart-stock-notice" role="status">{cartStockNotice(item)}</p>}<div className="store-cart-item-row"><div className="qty-controls"><button onClick={() => changeQty(item.id,-1)} aria-label="Diminuir">−</button><span>{item.quantity}</span><button onClick={() => changeQty(item.id,1)} aria-label="Aumentar" disabled={item.quantity >= Math.min(item.stock ?? 0, 20)}>+</button></div><b>{!ownsCurrentReservation && cartStockNotice(item) ? "Fora do subtotal" : formatMoney(item.price * item.quantity)}</b></div><button type="button" className="store-cart-remove" aria-label={`Remover ${item.name}`} onClick={() => removeFromCart(item.id)}>Remover</button></div>
-        </div>)}</div>
-        <div className="store-cart-summary"><div><span>Subtotal</span><strong>{formatMoney(subtotal)}</strong></div><small>Frete e descontos são calculados no checkout.</small><small><strong>Entrega em Palmas:</strong> até 11h, previsão para o mesmo dia útil; após 11h, próximo dia útil, sujeita à confirmação do pagamento.</small><CartGiftProgress missions={giftMissions} netSubtotal={subtotal - merchandiseDiscount(subtotal, appliedCoupon)} products={products} contribution={price => price - merchandiseDiscount(subtotal + price, appliedCoupon) + merchandiseDiscount(subtotal, appliedCoupon)} cartIds={new Set(cart.map(item => String(item.id)))} onAdd={addToCart} />{cartHasStockIssue && !ownsCurrentReservation && <p className="cart-stock-notice">Remova os itens indisponíveis ou ajuste as quantidades para finalizar.</p>}<button className="store-primary-cta" disabled={checkoutBlocked} onClick={() => { setCartOpen(false); goCheckout(); }}>Finalizar compra <ArrowRight size={16}/></button><button className="store-cart-whatsapp" onClick={() => askAboutCart(cart)}><MessageCircle size={14}/> Falar sobre o pedido</button><button className="store-cart-continue" onClick={() => setCartOpen(false)}>Continuar comprando</button></div>
-      </> : <div className="store-cart-empty"><ShoppingBag size={30}/><h3>Seu carrinho está vazio.</h3><p>Escolha uma peça especial para começar.</p><button className="store-primary-cta" onClick={() => setCartOpen(false)}>Ver coleção <ArrowRight size={15}/></button></div>}
-    </aside></div>}
+    {cartDrawer}
     <main>
       {storefrontSettings?.top_banner_enabled && <div className="store-promo-bar"><span><Truck size={14}/> {storefrontSettings.top_banner_text}</span><b>{storefrontSettings.top_banner_message}</b>{storefrontSettings.top_banner_cta && <a href={storefrontSettings.top_banner_cta_url || "#novidades"}>{storefrontSettings.top_banner_cta} <ArrowRight size={12}/></a>}</div>}
+
+      {customerAuthResolved && !customerSignedIn && firstPurchaseCheckComplete && !hasMadeFirstPurchase && <FirstPurchaseNotice/>}
 
       {layout?.decorations!==false && layout?.theme==="christmas"&&<div className="violetta-seasonal" aria-label="Decoração de Natal">✦ ✨ 🎄 Natal Encantado ✨ ✦</div>}
       {layout?.decorations!==false && layout?.theme==="newyear"&&<div className="violetta-seasonal" aria-label="Decoração de Ano-Novo">✦ ✨ Celebre um novo ano ✨ ✦</div>}
@@ -817,7 +831,7 @@ export default function Storefront() {
           <p className="store-kicker"><Sparkles size={13} /> NOVA COLEÇÃO VIOLETTA JOIAS</p>
           {storefrontSettings?.hero_title?.trim() && <h1>{storefrontSettings.hero_title.trim()}</h1>}
           <p className="store-hero-text">{storefrontSettings?.hero_subtitle || "Descubra peças escolhidas para valorizar cada detalhe. Elegância, delicadeza e personalidade em uma só vitrine."}</p>
-          <div className="store-hero-actions"><a className="store-primary-cta" href={products.length ? (launches.length ? "#lancamentos" : "#colecao") : "#em-breve"}>{products.length ? (storefrontSettings?.hero_cta || "Comprar agora") : "Em breve"} <ArrowRight size={16} /></a><a className="store-text-link" href="#categorias">Ver categorias</a></div>
+          <div className="store-hero-actions"><a className="store-primary-cta" href={products.length ? (launches.length ? "#lancamentos" : "#colecao") : "#em-breve"}>{products.length ? (storefrontSettings?.hero_cta || "Comprar agora") : "Em breve"} <ArrowRight size={16} /></a>{showCategories && <a className="store-text-link" href="#categorias">Ver categorias</a>}</div>
         </div>
         <div className="store-hero-art" onMouseEnter={()=>{if(bannerMode==="hover"&&activeBanners.length>1)advanceBanner(1);}} onTouchStart={e=>{bannerTouchStart.current=e.touches[0]?.clientX??null;}} onTouchEnd={e=>{if(bannerTouchStart.current===null||activeBanners.length<2)return;const delta=e.changedTouches[0].clientX-bannerTouchStart.current;bannerTouchStart.current=null;if(Math.abs(delta)>45)advanceBanner(delta<0?1:-1);}} style={currentBanner ? { backgroundImage: `linear-gradient(90deg, #332e2a22, transparent), url("${currentBanner.url}")` } : storefrontSettings?.hero_image_url ? { backgroundImage: `linear-gradient(90deg, #332e2a22, transparent), url(${storefrontSettings.hero_image_url})` } : (latest[0]?.imageUrl || launches[0]?.imageUrl) ? { backgroundImage: `linear-gradient(90deg, #332e2a22, transparent), url(${latest[0]?.imageUrl || launches[0]?.imageUrl})` } : undefined}>
           {currentBanner&&<picture className="violetta-banner-picture">{currentBanner.mobile_url&&<source media="(max-width: 700px)" srcSet={currentBanner.mobile_url}/>}<img src={currentBanner.url} alt={currentBanner.title||"Banner da Violetta"} loading="eager"/></picture>}
@@ -837,7 +851,7 @@ export default function Storefront() {
         <div className="store-section-heading catalog-heading"><div><p className="store-kicker">A COLEÇÃO</p><h2>Encontre o seu brilho.</h2><p className="catalog-intro">Explore joias, semi-joias e acessórios escolhidos para você.</p></div><span>{filtered.length} peças</span></div>
         <div className="catalog-toolbar">
           <div className="catalog-search"><Search size={17} /><input aria-label="Buscar produtos" placeholder="Buscar uma peça..." value={query} onChange={event => setQuery(event.target.value)} /><button className="catalog-clear" onClick={() => setQuery("")} aria-label="Limpar busca" disabled={!query}><X size={14}/></button></div>
-          {(query || category !== "Todas" || typeFilter !== "todos") && <button className="catalog-clear-filters" onClick={() => { setQuery(""); setCategory("Todas"); setTypeFilter("todos"); }}>Limpar filtros</button>}<div className="catalog-toolbar-row"><div className="category-list">{availableCategories.map(item => <button className={category === item ? "selected" : ""} key={item} onClick={() => setCategory(item)}>{item}</button>)}</div><div className="catalog-toolbar-actions"><label className="catalog-sort">Ordenar<select value={sort} onChange={event => setSort(event.target.value)}><option value="relevancia">Relevância</option><option value="novidades">Novidades</option><option value="menor-preco">Menor preço</option><option value="maior-preco">Maior preço</option><option value="estoque">Disponibilidade</option></select></label><span className="catalog-result-count">{filtered.length} {filtered.length === 1 ? "peça encontrada" : "peças encontradas"}</span></div></div><div className="catalog-type-filter" aria-label="Filtrar por tipo de peça"><span>Tipo de peça</span><div className="category-list"><button className={typeFilter === "todos" ? "selected" : ""} onClick={() => setTypeFilter("todos")}>Todos</button>{availableProductTypes.map(type => <button className={typeFilter === type.key ? "selected" : ""} key={type.key} onClick={() => setTypeFilter(type.key)}>{type.label}</button>)}</div></div>
+          {(query || category !== "Todas" || typeFilter !== "todos") && <button className="catalog-clear-filters" onClick={() => { setQuery(""); setCategory("Todas"); setTypeFilter("todos"); }}>Limpar filtros</button>}<div className="catalog-toolbar-row"><div className="category-list">{availableCategories.map(item => <button aria-pressed={category === item} className={category === item ? "selected" : ""} key={item} onClick={() => setCategory(item)}>{item}</button>)}</div><div className="catalog-toolbar-actions"><label className="catalog-sort">Ordenar<select value={sort} onChange={event => setSort(event.target.value)}><option value="relevancia">Relevância</option><option value="novidades">Novidades</option><option value="menor-preco">Menor preço</option><option value="maior-preco">Maior preço</option><option value="estoque">Disponibilidade</option></select></label><span className="catalog-result-count">{filtered.length} {filtered.length === 1 ? "peça encontrada" : "peças encontradas"}</span></div></div><div className="catalog-type-filter" aria-label="Filtrar por tipo de peça"><span>Tipo de peça</span><div className="category-list"><button className={typeFilter === "todos" ? "selected" : ""} onClick={() => setTypeFilter("todos")}>Todos</button>{availableProductTypes.map(type => <button className={typeFilter === type.key ? "selected" : ""} key={type.key} onClick={() => setTypeFilter(type.key)}>{type.label}</button>)}</div></div>
         </div>
         {filtered.length ? <div className="store-product-grid">{filtered.map(product => <ProductCard key={product.id} product={product} onAdd={addToCart} onBuyNow={buyNow} onAsk={askAbout} onOpen={openProduct} />)}</div> : products.length ? <div className="empty-catalog"><Gem size={28} /><h3>Nenhuma peça encontrada.</h3><p>Tente outro termo ou volte para todas as categorias.</p><button onClick={() => { setQuery(""); setCategory("Todas"); setTypeFilter("todos"); }}>Limpar busca</button></div> : <div className="empty-catalog"><Sparkles size={28} /><h3>Em breve, novidades da Violetta.</h3><p>O catálogo está sendo preparado com carinho. Em breve teremos novas peças para você.</p></div>}
       </section>
@@ -861,9 +875,9 @@ export default function Storefront() {
         </div>
       </section>
 
-      {(storefrontSettings?.category_enabled ?? true) ? (<section className="store-category-strip" id="categorias">
+      {showCategories ? (<section className="store-category-strip" id="categorias">
         <div className="store-section-heading"><div><p className="store-kicker">ENCONTRE SEU ESTILO</p><h2>Compre por categoria</h2></div></div>
-        <div className="category-cards">{categoryCards.map(item => <button key={item.name} onClick={() => { setCategory(item.name); document.getElementById("colecao")?.scrollIntoView({ behavior: "smooth" }); }} style={item.imageUrl ? { backgroundImage: `linear-gradient(180deg, rgba(40,32,26,.02), rgba(40,32,26,.72)), url(${item.imageUrl})` } : undefined}><span>{item.icon}</span><strong>{item.label}</strong><small>Ver peças <ArrowRight size={13} /></small></button>)}</div>
+        <div className="category-cards">{categoryCards.map(item => <button key={item.name} onClick={() => { setQuery(""); setTypeFilter("todos"); setCategory(item.name); document.getElementById("colecao")?.scrollIntoView({ behavior: "smooth" }); }} style={item.imageUrl ? { backgroundImage: `linear-gradient(180deg, rgba(40,32,26,.02), rgba(40,32,26,.72)), url(${item.imageUrl})` } : undefined}><span>{item.icon}</span><strong>{item.label}</strong><small>Ver peças <ArrowRight size={13} /></small></button>)}</div>
       </section>) : null}
 
       <div className="store-home-sections">
@@ -916,7 +930,7 @@ export default function Storefront() {
           <a href="#novidades">Novidades</a>
           <a href="#mais-vendidos">Mais vendidos</a>
           <a href="#colecao">Produtos</a>
-          <a href="#categorias">Categorias</a>
+          {showCategories && <a href="#categorias">Categorias</a>}
         </section>
         <section className="footer-column">
           <h3>Entre em contato</h3>
@@ -999,15 +1013,17 @@ export function ProductCard({ product, onAdd, onBuyNow, onAsk, onOpen, featured 
   </article>;
 }
 
-export function ProductDetail({ product, relatedProducts, onBack, onAdd, onBuyNow, onCheckout, onCart, onAsk, onRelatedOpen, onRelatedAdd, onRelatedBuyNow, onRelatedAsk, preview = false }: { preview?: boolean; product: CatalogProduct; relatedProducts: CatalogProduct[]; onBack: () => void; onAdd: (quantity: number) => void; onBuyNow: (quantity: number) => void; onCheckout: () => void; onCart: () => void; onAsk: (product: CatalogProduct) => void; onRelatedOpen: (product: CatalogProduct) => void; onRelatedAdd: (product: CatalogProduct) => void; onRelatedBuyNow: (product: CatalogProduct) => void; onRelatedAsk: (product: CatalogProduct) => void }) {
+export function ProductDetail({ product, relatedProducts, onBack, onAdd, onBuyNow, onCheckout, onCart, onAsk, onRelatedOpen, onRelatedAdd, onRelatedBuyNow, onRelatedAsk, cartCount = 0, cartDrawer, preview = false }: { cartCount?: number; cartDrawer?: React.ReactNode; preview?: boolean; product: CatalogProduct; relatedProducts: CatalogProduct[]; onBack: () => void; onAdd: (quantity: number) => void; onBuyNow: (quantity: number) => void; onCheckout: () => void; onCart: () => void; onAsk: (product: CatalogProduct) => void; onRelatedOpen: (product: CatalogProduct) => void; onRelatedAdd: (product: CatalogProduct) => void; onRelatedBuyNow: (product: CatalogProduct) => void; onRelatedAsk: (product: CatalogProduct) => void }) {
   const available = Number(product.stock ?? 0) > 0;
   const maxQuantity = Math.max(1, Number(product.stock ?? 0));
   const gallery = Array.from(new Set([...(product.imageUrls || []), ...(product.imageUrl ? [product.imageUrl] : [])])).slice(0, 5);
   const [activeImage, setActiveImage] = useState(0);
   const [quantity, setQuantity] = useState(1);
+  const productSize = product.size?.trim() || product.name.match(/\b\d+(?:[,.]\d+)?\s*(?:mm|cm)\b/i)?.[0];
   const adjustQuantity = (delta: number) => setQuantity(current => Math.min(maxQuantity, Math.max(1, current + delta)));
   return <div className="storefront checkout-page">
-    <header className="store-header"><button className="checkout-back" onClick={onBack}><ArrowLeft size={16}/> Voltar para a loja</button><a className="store-logo" href="/loja" onClick={event => { event.preventDefault(); onBack(); }}><img className="store-logo-image" src={logoSrc} alt="Violetta Prata 925 e Semijoias" /><span><strong>Violetta</strong><small>PRATA 925 · SEMIJOIAS</small></span></a><button className="store-cart-button" onClick={onCart} aria-label="Abrir carrinho"><ShoppingBag size={18}/></button></header>
+    <header className="store-header"><button className="checkout-back" onClick={onBack}><ArrowLeft size={16}/> Voltar para a loja</button><a className="store-logo" href="/loja" onClick={event => { event.preventDefault(); onBack(); }}><img className="store-logo-image" src={logoSrc} alt="Violetta Prata 925 e Semijoias" /><span><strong>Violetta</strong><small>PRATA 925 · SEMIJOIAS</small></span></a><button className="store-cart-button" onClick={onCart} aria-label={cartCount ? `Abrir carrinho com ${cartCount} ${cartCount === 1 ? "item" : "itens"}` : "Abrir carrinho"}><ShoppingBag size={18}/>{cartCount > 0 && <b>{cartCount > 99 ? "99+" : cartCount}</b>}</button></header>
+    {cartDrawer}
     <div className="product-detail-promo"><span>VIOLETTA JOIAS E SEMIJOIAS</span><b>Detalhes escolhidos para acompanhar seus momentos.</b></div>
     <main className="product-detail-page">
       <div className="product-detail-image-wrap">
@@ -1017,9 +1033,11 @@ export function ProductDetail({ product, relatedProducts, onBack, onAdd, onBuyNo
       <div className="product-detail-copy">
         <p className="store-kicker">{product.category}</p><p className="product-material">{product.material}</p><h1>{product.name}</h1>
         <strong className="product-detail-price">{formatMoney(product.price)}</strong><span className="product-installment-note">No Pix: <b>{formatMoney(Number(product.pixPrice || (Number(product.price) * 0.95)))}</b> (5% de desconto)</span><span className="product-installment-note">Até {interestFreeLimit(product.price)}x sem juros, conforme o total do pedido no InfinitePay</span><span className="product-detail-payment-note"><ShieldCheck size={14}/> Pagamento seguro pelo InfinitePay</span><span className={available ? "product-stock-note" : "product-stock-note sold-out"}>{available ? "Disponível para envio" : "Produto temporariamente esgotado"}</span>
-        <div className="checkout-final-note"><Truck size={16}/><span><strong>Entrega em Palmas:</strong> {DELIVERY_POLICY_TEXT}</span></div><p className="product-detail-description">{product.description || "Uma peça escolhida para trazer delicadeza, presença e brilho aos seus momentos."}</p>
+        <div className="checkout-final-note"><Truck size={16}/><span><strong>Entrega em Palmas:</strong> {DELIVERY_POLICY_TEXT}</span></div>{product.description?.trim() && <p className="product-detail-description">{product.description}</p>}
         <div className="product-detail-meta">
           <div><Gem size={17}/><span><b>Material</b><small>{product.material}</small></span></div>
+          {productSize && <div><Tag size={17}/><span><b>Medida</b><small>{productSize}</small></span></div>}
+          {product.finishColor?.trim() && <div><Sparkles size={17}/><span><b>Cor ou acabamento</b><small>{product.finishColor}</small></span></div>}
           <div><Check size={17}/><span><b>Disponibilidade</b><small>{Number(product.stock ?? 0) > 0 ? "Em estoque" : "Esgotado"}</small></span></div>
         </div>
         <div className="product-detail-quantity" aria-label="Quantidade">
@@ -1033,6 +1051,7 @@ export function ProductDetail({ product, relatedProducts, onBack, onAdd, onBuyNo
         <div className="product-detail-actions"><div className="product-detail-buy-actions"><button className="product-detail-add" onClick={() => onAdd(quantity)} disabled={Number(product.stock ?? 0) <= 0}>{Number(product.stock ?? 0) > 0 ? "Adicionar ao carrinho" : "Produto esgotado"}</button><button className="product-detail-buy-now" onClick={() => onBuyNow(quantity)} disabled={Number(product.stock ?? 0) <= 0}>{Number(product.stock ?? 0) > 0 ? "Comprar agora" : "Indisponível"}</button></div><button className="product-detail-whatsapp" onClick={() => onAsk(product)} disabled={!storeWhatsApp}>Tenho interesse <ArrowRight size={15}/></button></div>
         <div className="product-detail-benefits"><span><ShieldCheck size={15}/> Compra segura</span><span><Truck size={15}/> Envio calculado no checkout</span></div><button className="store-primary-cta" onClick={onCart}>Ver carrinho <ArrowRight size={16}/></button>
         <p className="product-detail-note">Pagamento online processado pelo InfinitePay. Consulte as opções de entrega no checkout.</p>
+        {!preview && <a className="store-text-link" href={`https://wa.me/${storeWhatsApp}?text=${encodeURIComponent(`Olá! Gostaria de saber sobre medidas, fecho, garantia ou trocas da peça ${product.name}.`)}`} target="_blank" rel="noopener noreferrer">Dúvidas sobre a peça, garantia ou trocas? <MessageCircle size={15} aria-hidden="true"/></a>}
       </div>
     </main>
     {!preview && <ProductReviews productId={Number(product.id)} />}
@@ -1466,7 +1485,7 @@ function Checkout({ checkoutBlocked, ownsCurrentReservation, onRemove, onCouponC
       <section className="checkout-section"><h2><Tag size={17}/> Cupom de desconto</h2>
       <div className="checkout-first-purchase"><strong>🎁 Sua primeira compra merece um presente!</strong><p>Se esta for sua primeira compra na Violetta, você tem direito ao cupom de boas-vindas, mesmo sem preencher o pop-up. Complete seu cadastro com WhatsApp e CPF antes de pagar para liberar o benefício.</p>
       <button type="button" className="shipping-quote-button" onClick={()=>void claimFirstPurchase()} disabled={firstPurchaseBusy||couponBusy}>{firstPurchaseBusy?"Verificando benefício...":"Liberar meu cupom de primeira compra"}</button>
-      {firstPurchaseNotice&&<small role="status">{firstPurchaseNotice}</small>}</div>
+      {firstPurchaseNotice&&<small role="status">{firstPurchaseNotice}</small>}<small>O cupom aplicado aparece no resumo do pedido. Confira o valor do Pix na InfinitePay antes de pagar.</small></div>
       <div className="checkout-grid"><label className="wide">Código do cupom<input value={couponCode} onChange={e=>{++couponRequest.current;onCouponChange(null);setCouponBusy(false);setCouponCode(e.target.value.toUpperCase());setCouponDiscount(0);setCouponApplied(false);setCouponGiftDescription("");setCouponError("")}} placeholder="EX.: BEMVINDO10"/></label><button type="button" className="shipping-quote-button" onClick={() => void applyCoupon()} disabled={couponBusy}>{couponBusy?"Validando...":"Aplicar cupom"}</button></div>{couponError&&<small>{couponError}</small>}{couponApplied&&<small>Cupom aplicado: {couponGiftDescription || (couponDiscount>0 ? "desconto de "+formatMoney(couponDiscount) : "benefício de primeira compra")}</small>}</section>
       <section className="checkout-section"><h2><ShieldCheck size={17}/> Pagamento</h2><div className="payment-placeholder"><ShoppingBag size={18}/><div><strong>Pagamento seguro pelo InfinitePay</strong><p>Ao confirmar o pedido, você será direcionada ao InfinitePay. A modalidade e o valor do frete serão definidos conforme o endereço informado.</p><div className="payment-methods"><span>PIX</span><span>Cartão</span><span>Ambiente seguro</span></div></div></div></section>
       <div className="checkout-final-note"><ShieldCheck size={16}/><span>{shippingOption?.service === "Retirada no local" ? "Retirada no local sem cobrança de frete." : shippingOption?.service === "Frete a combinar" ? (isPalmas ? "O frete será combinado diretamente com o vendedor e pago separadamente. Ele não está incluído no pagamento desta compra." : "Para entregas fora de Palmas, o frete será combinado diretamente com o vendedor e pago separadamente.") : isPalmas&&shippingOption ? "Frete de "+formatMoney(shippingPrice)+" calculado automaticamente pela distância." : !shipping.city.trim() || !shipping.state.trim() ? "Informe o CEP, número, bairro, cidade e UF para calcular ou confirmar o frete." : "O frete será confirmado pela loja para este endereço."}</span></div>
