@@ -469,3 +469,7 @@
 .store-shipping-progress svg{flex:none;margin-top:.15rem}
 @media(max-width:600px){.store-welcome-notice{justify-content:flex-start}.store-welcome-notice p{display:block;flex:1}.store-welcome-notice p span{display:block}.store-welcome-notice a{margin-left:1.5rem}}
 .storefront .catalog-toolbar .category-list button.selected{background:#6d3650;color:#fff;border-color:#6d3650}
+
+/* Preserve card artwork proportions when rendering deferred image elements. */
+.store-product-art { text-decoration: none; }
+img.product-image-layer { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center; }

@@ -148,6 +148,7 @@ export default function Storefront() {
   useEffect(()=>{setBannerIndex(bannerMode==="fixed"&&fixedIndex>=0?fixedIndex:0);},[layout?.fixed_banner_id,bannerMode,activeBanners.length]);
 
   const [catalogReady, setCatalogReady] = useState(false);
+  const [catalogLoadError, setCatalogLoadError] = useState(false);
   const catalogRequest = useRef(0);
   const refreshPublicCatalog = async () => {
     const request = ++catalogRequest.current;
@@ -156,11 +157,18 @@ export default function Storefront() {
       if (request === catalogRequest.current) {
         setProducts(latest);
         setCatalogReady(true);
+        setCatalogLoadError(false);
       }
       return latest;
     } catch (error) {
+      if (request === catalogRequest.current) setCatalogLoadError(true);
       console.error("Falha ao sincronizar catálogo público", error);
     }
+  };
+
+  const retryCatalog = () => {
+    setCatalogLoadError(false);
+    void refreshPublicCatalog();
   };
 
   const refreshStorefrontSettings = async (): Promise<StorefrontSettings | null> => {
@@ -748,6 +756,14 @@ export default function Storefront() {
   }
 
   if (view === "product") {
+    if (!catalogReady) return <div className="storefront success-page">
+      <main className="success-card" aria-busy={!catalogLoadError}>
+        {catalogLoadError
+          ? <><h1>Não foi possível carregar esta peça.</h1><button className="store-primary-cta" onClick={retryCatalog}>Tentar novamente</button></>
+          : <h1 role="status">Carregando a peça…</h1>}
+        <button className="store-text-link" onClick={backToStore}>Voltar para a loja <ArrowRight size={15}/></button>
+      </main>
+    </div>;
     if (!selectedProduct) return <div className="storefront success-page"><main className="success-card"><p className="store-kicker">PEÇA NÃO ENCONTRADA</p><h1>Essa peça não está disponível.</h1><button className="store-primary-cta" onClick={backToStore}>Voltar para a loja <ArrowRight size={16}/></button></main></div>;
     return <ProductDetail key={String(selectedProduct.id)} product={selectedProduct} relatedProducts={[...products.filter(product => String(product.id) !== String(selectedProduct.id) && product.category === selectedProduct.category), ...products.filter(product => String(product.id) !== String(selectedProduct.id) && product.category !== selectedProduct.category)].slice(0, 4)} onBack={backToStore} onAdd={(quantity) => addToCartQuantity(selectedProduct, quantity)} onBuyNow={(quantity) => buyNowQuantity(selectedProduct, quantity)} onCheckout={goCheckout} onCart={openCart} onAsk={askAbout} onRelatedOpen={openProduct} onRelatedAdd={addToCart} onRelatedBuyNow={buyNow} onRelatedAsk={askAbout} cartCount={cartCount} cartDrawer={cartDrawer} />;
   }
@@ -829,12 +845,12 @@ export default function Storefront() {
       <section className="store-hero" id="inicio">
         <div className="store-hero-copy">
           <p className="store-kicker"><Sparkles size={13} /> NOVA COLEÇÃO VIOLETTA JOIAS</p>
-          {storefrontSettings?.hero_title?.trim() && <h1>{storefrontSettings.hero_title.trim()}</h1>}
+          <h1>{storefrontSettings?.hero_title?.trim() || "Violetta Joias"}</h1>
           <p className="store-hero-text">{storefrontSettings?.hero_subtitle || "Descubra peças escolhidas para valorizar cada detalhe. Elegância, delicadeza e personalidade em uma só vitrine."}</p>
-          <div className="store-hero-actions"><a className="store-primary-cta" href={products.length ? (launches.length ? "#lancamentos" : "#colecao") : "#em-breve"}>{products.length ? (storefrontSettings?.hero_cta || "Comprar agora") : "Em breve"} <ArrowRight size={16} /></a>{showCategories && <a className="store-text-link" href="#categorias">Ver categorias</a>}</div>
+          <div className="store-hero-actions"><a className="store-primary-cta" href={launches.length ? "#lancamentos" : catalogReady && !products.length ? "#em-breve" : "#colecao"}>{catalogReady && !products.length ? "Em breve" : catalogReady ? (storefrontSettings?.hero_cta || "Comprar agora") : "Ver coleção"} <ArrowRight size={16} /></a>{showCategories && <a className="store-text-link" href="#categorias">Ver categorias</a>}</div>
         </div>
-        <div className="store-hero-art" onMouseEnter={()=>{if(bannerMode==="hover"&&activeBanners.length>1)advanceBanner(1);}} onTouchStart={e=>{bannerTouchStart.current=e.touches[0]?.clientX??null;}} onTouchEnd={e=>{if(bannerTouchStart.current===null||activeBanners.length<2)return;const delta=e.changedTouches[0].clientX-bannerTouchStart.current;bannerTouchStart.current=null;if(Math.abs(delta)>45)advanceBanner(delta<0?1:-1);}} style={currentBanner ? { backgroundImage: `linear-gradient(90deg, #332e2a22, transparent), url("${currentBanner.url}")` } : storefrontSettings?.hero_image_url ? { backgroundImage: `linear-gradient(90deg, #332e2a22, transparent), url(${storefrontSettings.hero_image_url})` } : (latest[0]?.imageUrl || launches[0]?.imageUrl) ? { backgroundImage: `linear-gradient(90deg, #332e2a22, transparent), url(${latest[0]?.imageUrl || launches[0]?.imageUrl})` } : undefined}>
-          {currentBanner&&<picture className="violetta-banner-picture">{currentBanner.mobile_url&&<source media="(max-width: 700px)" srcSet={currentBanner.mobile_url}/>}<img src={currentBanner.url} alt={currentBanner.title||"Banner da Violetta"} loading="eager"/></picture>}
+        <div className="store-hero-art" onMouseEnter={()=>{if(bannerMode==="hover"&&activeBanners.length>1)advanceBanner(1);}} onTouchStart={e=>{bannerTouchStart.current=e.touches[0]?.clientX??null;}} onTouchEnd={e=>{if(bannerTouchStart.current===null||activeBanners.length<2)return;const delta=e.changedTouches[0].clientX-bannerTouchStart.current;bannerTouchStart.current=null;if(Math.abs(delta)>45)advanceBanner(delta<0?1:-1);}} style={currentBanner ? undefined : storefrontSettings?.hero_image_url ? { backgroundImage: `linear-gradient(90deg, #332e2a22, transparent), url(${storefrontSettings.hero_image_url})` } : (latest[0]?.imageUrl || launches[0]?.imageUrl) ? { backgroundImage: `linear-gradient(90deg, #332e2a22, transparent), url(${latest[0]?.imageUrl || launches[0]?.imageUrl})` } : undefined}>
+          {currentBanner&&<picture className="violetta-banner-picture">{currentBanner.mobile_url&&<source media="(max-width: 700px)" srcSet={currentBanner.mobile_url}/>}<img src={currentBanner.url} alt={currentBanner.title||"Banner da Violetta"} loading="eager" fetchPriority="high"/></picture>}
           {!currentBanner && !storefrontSettings?.hero_image_url && !latest[0]?.imageUrl && <><div className="hero-orbit orbit-one" /><div className="hero-orbit orbit-two" /><div className="hero-gem"><Gem size={82} strokeWidth={1} /></div></>}
           {currentBanner && activeBanners.length>1 && <>
            {layout?.banner_arrows!==false&&<div style={{position:"absolute",inset:"50% 10px auto",transform:"translateY(-50%)",zIndex:4,display:"flex",justifyContent:"space-between",pointerEvents:"none"}}>
@@ -847,13 +863,16 @@ export default function Storefront() {
         </div>
       </section>
 
-      <section className="store-catalog" id="colecao">
-        <div className="store-section-heading catalog-heading"><div><p className="store-kicker">A COLEÇÃO</p><h2>Encontre o seu brilho.</h2><p className="catalog-intro">Explore joias, semi-joias e acessórios escolhidos para você.</p></div><span>{filtered.length} peças</span></div>
-        <div className="catalog-toolbar">
+      <section className="store-catalog" id="colecao" aria-busy={!catalogReady && !catalogLoadError}>
+        <div className="store-section-heading catalog-heading"><div><p className="store-kicker">A COLEÇÃO</p><h2>Encontre o seu brilho.</h2><p className="catalog-intro">Explore joias, semi-joias e acessórios escolhidos para você.</p></div>{catalogReady && <span>{filtered.length} {filtered.length === 1 ? "peça" : "peças"}</span>}</div>
+        {catalogReady && products.length > 0 && <div className="catalog-toolbar">
           <div className="catalog-search"><Search size={17} /><input aria-label="Buscar produtos" placeholder="Buscar uma peça..." value={query} onChange={event => setQuery(event.target.value)} /><button className="catalog-clear" onClick={() => setQuery("")} aria-label="Limpar busca" disabled={!query}><X size={14}/></button></div>
           {(query || category !== "Todas" || typeFilter !== "todos") && <button className="catalog-clear-filters" onClick={() => { setQuery(""); setCategory("Todas"); setTypeFilter("todos"); }}>Limpar filtros</button>}<div className="catalog-toolbar-row"><div className="category-list">{availableCategories.map(item => <button aria-pressed={category === item} className={category === item ? "selected" : ""} key={item} onClick={() => setCategory(item)}>{item}</button>)}</div><div className="catalog-toolbar-actions"><label className="catalog-sort">Ordenar<select value={sort} onChange={event => setSort(event.target.value)}><option value="relevancia">Relevância</option><option value="novidades">Novidades</option><option value="menor-preco">Menor preço</option><option value="maior-preco">Maior preço</option><option value="estoque">Disponibilidade</option></select></label><span className="catalog-result-count">{filtered.length} {filtered.length === 1 ? "peça encontrada" : "peças encontradas"}</span></div></div><div className="catalog-type-filter" aria-label="Filtrar por tipo de peça"><span>Tipo de peça</span><div className="category-list"><button className={typeFilter === "todos" ? "selected" : ""} onClick={() => setTypeFilter("todos")}>Todos</button>{availableProductTypes.map(type => <button className={typeFilter === type.key ? "selected" : ""} key={type.key} onClick={() => setTypeFilter(type.key)}>{type.label}</button>)}</div></div>
-        </div>
-        {filtered.length ? <div className="store-product-grid">{filtered.map(product => <ProductCard key={product.id} product={product} onAdd={addToCart} onBuyNow={buyNow} onAsk={askAbout} onOpen={openProduct} />)}</div> : products.length ? <div className="empty-catalog"><Gem size={28} /><h3>Nenhuma peça encontrada.</h3><p>Tente outro termo ou volte para todas as categorias.</p><button onClick={() => { setQuery(""); setCategory("Todas"); setTypeFilter("todos"); }}>Limpar busca</button></div> : <div className="empty-catalog"><Sparkles size={28} /><h3>Em breve, novidades da Violetta.</h3><p>O catálogo está sendo preparado com carinho. Em breve teremos novas peças para você.</p></div>}
+        </div>}
+        {!catalogReady ? (catalogLoadError
+          ? <div className="empty-catalog"><h3>Não foi possível carregar as peças.</h3><p>Tente novamente para ver a coleção.</p><button type="button" onClick={retryCatalog}>Tentar novamente</button></div>
+          : <div className="empty-catalog" role="status"><Sparkles size={28} aria-hidden="true"/><p>Carregando a coleção…</p></div>)
+        : filtered.length ? <div className="store-product-grid">{filtered.map(product => <ProductCard key={product.id} product={product} onAdd={addToCart} onBuyNow={buyNow} onAsk={askAbout} onOpen={openProduct} />)}</div> : products.length ? <div className="empty-catalog"><Gem size={28} /><h3>Nenhuma peça encontrada.</h3><p>Tente outro termo ou volte para todas as categorias.</p><button onClick={() => { setQuery(""); setCategory("Todas"); setTypeFilter("todos"); }}>Limpar busca</button></div> : <div className="empty-catalog"><Sparkles size={28} /><h3>Em breve, novidades da Violetta.</h3><p>O catálogo está sendo preparado com carinho. Em breve teremos novas peças para você.</p></div>}
       </section>
 
       <section className="store-values" id="essencia">
@@ -911,7 +930,7 @@ export default function Storefront() {
         <div className="store-section-heading"><div><p className="store-kicker">PARA PRESENTEAR</p><h2>Escolhas especiais para presentear</h2></div><a href="#colecao">Ver opções <ArrowRight size={15} /></a></div>
         <div className="store-product-grid">{giftProducts.map(product => <ProductCard key={product.id} product={product} onAdd={addToCart} onBuyNow={buyNow} onAsk={askAbout} onOpen={openProduct} isTopSeller={false} />)}</div>
       </section>) : null}
-      </> : <section className="store-empty-state" id="em-breve" aria-live="polite">
+      </> : catalogReady && <section className="store-empty-state" id="em-breve" aria-live="polite">
         <div className="store-empty-icon"><Sparkles size={27} strokeWidth={1.2} /></div>
         <p className="store-kicker">A VIOLETTA ESTÁ PREPARANDO ALGO ESPECIAL</p>
         <h2>Em breve, novidades para você.</h2>
@@ -973,7 +992,10 @@ export default function Storefront() {
 }
 
 export function ProductCard({ product, onAdd, onBuyNow, onAsk, onOpen, featured = false, isTopSeller = false }: { product: CatalogProduct; onAdd: (product: CatalogProduct) => void; onBuyNow: (product: CatalogProduct) => void; onAsk: (product: CatalogProduct) => void; onOpen: (product: CatalogProduct) => void; featured?: boolean; isTopSeller?: boolean }) {
-  const [isImageHovered, setIsImageHovered] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [requestedSecondaryImage, setRequestedSecondaryImage] = useState<string | undefined>();
+  const [loadedSecondaryImage, setLoadedSecondaryImage] = useState<string | undefined>();
   const badges = product.isBestSeller || isTopSeller ? ["MAIS VENDIDO"] : product.isNew ? ["NOVO"] : [];
   const compareAtPrice = Number(product.compareAtPrice ?? 0);
   const hasDiscount = compareAtPrice > product.price;
@@ -983,15 +1005,24 @@ export function ProductCard({ product, onAdd, onBuyNow, onAsk, onOpen, featured 
   const installmentNote = `Até ${maxNoInterestInstallments}x sem juros no InfinitePay, conforme condições do checkout`;
   const primaryImage = product.imageUrls?.[0] || product.imageUrl;
   const secondaryImage = product.imageUrls?.[1];
+  const requestSecondaryImage = () => {
+    if (secondaryImage && requestedSecondaryImage !== secondaryImage) setRequestedSecondaryImage(secondaryImage);
+  };
+  const productHref = `/loja/produto/${encodeURIComponent(product.slug || String(product.id))}`;
   return <article className={featured ? "store-product-card featured-card" : "store-product-card"} onClick={() => onOpen(product)}>
-    <button className="store-product-art" onClick={() => onOpen(product)} onMouseEnter={() => setIsImageHovered(Boolean(secondaryImage))} onMouseLeave={() => setIsImageHovered(false)} onFocus={() => setIsImageHovered(Boolean(secondaryImage))} onBlur={() => setIsImageHovered(false)} aria-label={`Ver ${product.name}`}>
-      {primaryImage && <span className="product-image-layer product-image-primary" style={{ backgroundImage: `url(${primaryImage})` }} aria-hidden="true" />}
-      {secondaryImage && <span className={`product-image-layer product-image-secondary${isImageHovered ? " is-visible" : ""}`} style={{ backgroundImage: `url(${secondaryImage})` }} aria-hidden="true" />}
+    <a className="store-product-art" href={productHref} onClick={event => {
+      event.stopPropagation();
+      if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      onOpen(product);
+    }} onMouseEnter={() => { setHovered(true); requestSecondaryImage(); }} onMouseLeave={() => setHovered(false)} onFocus={() => { setFocused(true); requestSecondaryImage(); }} onBlur={() => setFocused(false)} aria-label={`Ver ${product.name}`}>
+      {primaryImage && <img className="product-image-layer product-image-primary" src={primaryImage} alt={product.name} loading="lazy" decoding="async" />}
+      {secondaryImage && requestedSecondaryImage === secondaryImage && <img key={secondaryImage} className={`product-image-layer product-image-secondary${(hovered || focused) && loadedSecondaryImage === secondaryImage ? " is-visible" : ""}`} src={secondaryImage} alt="" decoding="async" onLoad={() => setLoadedSecondaryImage(secondaryImage)} />}
       {!primaryImage && <div className="product-art-glow"><Gem size={featured ? 39 : 31} strokeWidth={1.1} /></div>}
       {badges.length > 0 && <span className="product-badge">{badges[0]}</span>}
       <span className="product-category-tag">{featured ? "DESTAQUE" : product.category}</span>
       <span className="product-quick-view"><Search size={14}/> Ver detalhes</span>
-    </button>
+    </a>
     <div className="store-product-info">
       <p className="product-material">{product.material}</p>
       <h3>{product.name}</h3>
