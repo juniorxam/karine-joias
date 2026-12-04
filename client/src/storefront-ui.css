@@ -271,7 +271,7 @@
 .storefront .product-detail-social-proof {
   box-sizing: border-box;
   width: 100%;
-  max-width: 1240px;
+  max-width: 1360px;
   min-width: 0;
   margin: 0 auto;
   padding-inline: clamp(16px, 3vw, 36px);
