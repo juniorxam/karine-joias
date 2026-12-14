@@ -9,7 +9,7 @@ const tableFields: Record<string, string[]> = {
   promotions: ["id", "name", "type", "value", "code", "ends", "active", "uses"],
 };
 
-const toDb = (table: string, value: Record<string, unknown>, ownerId: string) => {
+export const toDb = (table: string, value: Record<string, unknown>, ownerId: string) => {
   const allowed = tableFields[table] ?? Object.keys(value);
   const row: Record<string, unknown> = { owner_id: ownerId };
   for (const field of allowed) {
@@ -21,7 +21,7 @@ const toDb = (table: string, value: Record<string, unknown>, ownerId: string) =>
   return row;
 };
 
-const fromDb = (table: string, row: Record<string, any>) => {
+export const fromDb = (table: string, row: Record<string, any>) => {
   const value: Record<string, any> = {};
   for (const field of tableFields[table] ?? Object.keys(row)) {
     if (field === "id") value.id = row.id;
