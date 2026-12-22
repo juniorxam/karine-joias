@@ -186,7 +186,13 @@ Deno.serve(async (req) => {
     const requestedService = String(shipping.shipping_option?.service || "").trim();
     const pricingItems = items.map((item: any) => ({ product_id: Number(item.product_id), quantity: Number(item.quantity) }));
     if (pricingItems.some((item: any) => !Number.isSafeInteger(item.product_id) || item.product_id < 1 || !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 20)) throw new Error("Item inválido");
-    const { data: pricingProducts, error: pricingError } = await db.from("products").select("id,price,active,owner_id").in("id", pricingItems.map((item: any) => item.product_id));
+    const productIds = pricingItems.map((item: any) => item.product_id);
+    if (new Set(productIds).size !== productIds.length) throw new Error("Produto repetido no carrinho");
+    const { data: store, error: storeError } = await db.from("storefront_settings").select("owner_id").eq("store_slug", "violetta").maybeSingle();
+    if (storeError || !store?.owner_id) throw new Error("Loja temporariamente indisponível");
+    const { data: published, error: publishedError } = await db.from("public_products").select("product_id").eq("store_slug","violetta").eq("owner_id", store.owner_id).eq("is_published",true).in("product_id",productIds);
+    if (publishedError || !published || published.length !== productIds.length) throw new Error("Produto indisponível");
+    const { data: pricingProducts, error: pricingError } = await db.from("products").select("id,price,active,owner_id").eq("owner_id",store.owner_id).in("id",productIds);
     if (pricingError || !pricingProducts || pricingProducts.length !== pricingItems.length || pricingProducts.some((product: any) => product.active === false)) throw new Error("Produto não encontrado");
     const pricingOwners = [...new Set(pricingProducts.map((product: any) => String(product.owner_id || "")))];
     if (pricingOwners.length !== 1 || !pricingOwners[0]) throw new Error("Produtos de lojas diferentes não podem ser combinados");
@@ -270,6 +276,7 @@ Deno.serve(async (req) => {
     const { data: products, error: productsError } = await db
       .from("products")
       .select("id,owner_id,active")
+      .eq("owner_id",store.owner_id)
       .in("id", normalizedItems.map((item: any) => item.product_id));
     if (productsError || !products || products.length !== normalizedItems.length) throw new Error("Produto não encontrado");
     if (products.some((product: any) => product.active === false)) throw new Error("Um dos produtos não está disponível");
@@ -291,7 +298,7 @@ Deno.serve(async (req) => {
     const trackingTokenHash = await sha256(idempotencyKey);
 
     const { data, error } = await db.rpc("create_store_order_service", {
-      p_owner_id: ownerIds[0],
+      p_owner_id: store.owner_id,
       p_customer: { name: customerName, email, phone, recipient_code: recipientCode },
       p_shipping: normalizedShipping,
       p_items: normalizedItems,
