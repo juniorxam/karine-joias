@@ -45,40 +45,26 @@ const html = (name: string) => `<!doctype html>
   </div>
 </body></html>`;
 
-Deno.serve(async (req) => {
-  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
-  try {
-    const auth = req.headers.get("Authorization");
-    const supabaseUrl = Deno.env.get("SUPABASE_URL");
-    const supabaseAnon = Deno.env.get("SUPABASE_ANON_KEY");
-    const resendKey = Deno.env.get("RESEND_API_KEY");
-    if (!supabaseUrl || !supabaseAnon || !resendKey) throw new Error("Servidor não configurado.");
-
-    const supabase = createClient(supabaseUrl, supabaseAnon, { global: { headers: { Authorization: auth ?? "" } } });
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
-    if (userError || !user) return new Response(JSON.stringify({ error: "Não autorizado." }), { status: 401, headers: { ...cors, "Content-Type": "application/json" } });
-
-    const body = await req.json() as Body;
-    const email = String(body.email ?? user.email ?? "").trim().toLowerCase();
-    if (!user.email || email !== user.email.toLowerCase()) throw new Error("E-mail inválido.");
-    const name = String(body.name ?? user.user_metadata?.full_name ?? user.email.split("@")[0]).trim() || "cliente";
-
-    const response = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${resendKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        from: "Violetta <contato@violetta.com.br>",
-        to: [user.email],
-        subject: "Bem-vinda à Violetta ✨ Sua conta está pronta",
-        html: html(name),
-        text: `Olá, ${name}! Sua conta na Violetta foi criada com sucesso. Acesse sua conta em https://violetta.com.br/minha-conta`,
-      }),
-    });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result?.message || "Falha ao enviar o e-mail.");
-
-    return new Response(JSON.stringify({ ok: true, id: result.id }), { headers: { ...cors, "Content-Type": "application/json" } });
-  } catch (error) {
-    return new Response(JSON.stringify({ error: error instanceof Error ? error.message : "Falha ao enviar e-mail." }), { status: 400, headers: { ...cors, "Content-Type": "application/json" } });
-  }
-});
+const respond=(body:unknown,status=200)=>new Response(JSON.stringify(body),{status,headers:{...cors,"Content-Type":"application/json",...(status===429?{"Retry-After":"120"}:{})}});
+Deno.serve(async(req)=>{
+if(req.method==="OPTIONS")return new Response("ok",{headers:{...cors,"Access-Control-Allow-Methods":"POST, OPTIONS"}});
+if(req.method!=="POST")return respond({error:"Método não permitido."},405);
+try{
+ const auth=req.headers.get("Authorization");if(!auth||!/^Bearer\s+\S+$/i.test(auth))return respond({error:"Não autorizado."},401);
+ const supabaseUrl=Deno.env.get("SUPABASE_URL"),supabaseAnon=Deno.env.get("SUPABASE_ANON_KEY"),serviceKey=(JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS")||"{}").default||Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")),resendKey=Deno.env.get("RESEND_API_KEY");
+ if(!supabaseUrl||!supabaseAnon||!serviceKey||!resendKey)return respond({error:"Serviço indisponível."},503);
+ const supabase=createClient(supabaseUrl,supabaseAnon,{global:{headers:{Authorization:auth}}});const {data:{user},error:userError}=await supabase.auth.getUser();
+ if(userError||!user?.id||!user.email||!user.email_confirmed_at)return respond({error:"Não autorizado."},401);
+ const body=await req.json().catch(()=>({})) as Body;if(body.email&&String(body.email).trim().toLowerCase()!==user.email.toLowerCase())return respond({error:"E-mail inválido."},400);
+ const name=String(user.user_metadata?.full_name??body.name??user.email.split("@")[0]).trim().slice(0,120)||"cliente";
+ const admin=createClient(supabaseUrl,serviceKey,{auth:{persistSession:false,autoRefreshToken:false}});
+ const claimToken=crypto.randomUUID();const {data:claim,error:claimError}=await admin.rpc("claim_violetta_welcome_email",{p_user_id:user.id,p_claim_token:claimToken});
+ if(claimError){console.error("Welcome email claim failed",claimError.code);return respond({error:"Serviço temporariamente indisponível."},503);}
+ if(claim==="sent")return respond({ok:true,duplicate:true});if(claim==="denied")return respond({error:"Cliente não cadastrado."},403);
+ if(claim==="busy"||claim==="rate_limited")return respond({error:"Tente novamente mais tarde."},429);
+ if(claim!=="claimed")return respond({error:"Serviço temporariamente indisponível."},503);
+ const response=await fetch("https://api.resend.com/emails",{method:"POST",headers:{Authorization:`Bearer ${resendKey}`,"Content-Type":"application/json","Idempotency-Key":`violetta-welcome-v1/${user.id}`},body:JSON.stringify({from:"Violetta <contato@violetta.com.br>",to:[user.email],subject:"Bem-vinda à Violetta ✨ Sua conta está pronta",html:html(name),text:`Olá, ${name}! Sua conta na Violetta foi criada com sucesso. Acesse sua conta em https://violetta.com.br/minha-conta`}),signal:AbortSignal.timeout(10000)});
+ if(!response.ok){console.error("Welcome email provider rejected request",response.status);return respond({error:"Não foi possível enviar o e-mail agora."},502);}
+ const {data:marked,error:markError}=await admin.rpc("finish_violetta_welcome_email",{p_user_id:user.id,p_claim_token:claimToken});if(markError||marked!==true){console.error("Welcome email delivery receipt not confirmed",markError?.code);return respond({error:"Não foi possível confirmar o envio."},503);}
+ return respond({ok:true});
+}catch{return respond({error:"Serviço temporariamente indisponível."},503);}});
