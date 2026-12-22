@@ -90,26 +90,112 @@ function formatPhone(value: string) {
   return digits.replace(/(\d{2})(\d{5})(\d{0,4})/, "($1) $2-$3").replace(/-$/, "");
 }
 
-const checkoutDraftKey = "kj-checkout-draft";
+// Manage focus and background interaction for both storefront overlays.
+function readableTextColor(background: string | undefined): string {
+  const match = background?.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i)?.[1];
+  if (!match) return "#fff";
+  const hex = match.length === 3 ? match.split("").map(c => c + c).join("") : match;
+  const linear = (i: number) => {
+    const channel = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return channel <= .04045 ? channel / 12.92 : Math.pow((channel + .055) / 1.055, 2.4);
+  };
+  const luminance = .2126 * linear(0) + .7152 * linear(2) + .0722 * linear(4);
+  return 1.05 / (luminance + .05) >= (luminance + .05) / .05 ? "#fff" : "#000";
+}
 
-function readCheckoutDraft(): { customer: Customer; shipping: Shipping; couponCode: string } {
-  const empty = {
+function useStoreDialog(open: boolean, onClose: () => void) {
+  const ref = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!open || !dialog) return;
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusable = () => Array.from(dialog.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )).filter(node => node.tabIndex >= 0 && node.getClientRects().length > 0 && getComputedStyle(node).visibility !== "hidden");
+    const focusFirst = () => (focusable()[0] || dialog).focus({ preventScroll: true });
+    // Make sibling content inert while keeping the overlay itself interactive.
+    const backdrop = dialog.parentElement;
+    const siblings = Array.from(backdrop?.parentElement?.children || []).filter((node): node is HTMLElement => node instanceof HTMLElement && node !== backdrop);
+    const inertStates = siblings.map(node => ({ node, previous: node.inert }));
+    for (const { node } of inertStates) node.inert = true;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    focusFirst();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        closeRef.current();
+      } else if (event.key === "Tab") {
+        const nodes = focusable();
+        const first = nodes[0], last = nodes[nodes.length - 1];
+        if (!first || !last) {
+          event.preventDefault();
+          dialog.focus({ preventScroll: true });
+        } else if (!dialog.contains(document.activeElement) || (event.shiftKey && document.activeElement === first) || (!event.shiftKey && document.activeElement === last)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus({ preventScroll: true });
+        }
+      }
+    };
+    const onFocus = (event: FocusEvent) => {
+      if (event.target instanceof Node && !dialog.contains(event.target)) focusFirst();
+    };
+    document.addEventListener("keydown", onKey, true);
+    document.addEventListener("focusin", onFocus);
+    return () => {
+      document.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("focusin", onFocus);
+      for (const { node, previous } of inertStates) node.inert = previous;
+      document.body.style.overflow = previousOverflow;
+      if (previousFocus?.isConnected && !previousFocus.closest("[inert]")) previousFocus.focus({ preventScroll: true });
+    };
+  }, [open]);
+  return ref;
+}
+
+const checkoutDraftKey = "kj-checkout-draft";
+const checkoutDraftTtlMs = 2 * 60 * 60 * 1000;
+
+function emptyCheckoutDraft(): { customer: Customer; shipping: Shipping; couponCode: string } {
+  return {
     customer: { name: "", email: "", phone: "", recipient_code: "" },
     shipping: { postal_code: "", address: "", number: "", complement: "", neighborhood: "", city: "", state: "" },
     couponCode: ""
   };
+}
+
+function clearCheckoutDraft() {
+  try { sessionStorage.removeItem(checkoutDraftKey); } catch { /* Storage may be blocked. */ }
+  try { localStorage.removeItem(checkoutDraftKey); } catch { /* Remove legacy persistent draft where possible. */ }
+}
+
+function readCheckoutDraft(): { customer: Customer; shipping: Shipping; couponCode: string } {
+  const empty = emptyCheckoutDraft();
+  try { localStorage.removeItem(checkoutDraftKey); } catch { /* Remove obsolete persistent PII. */ }
   try {
-    const saved = JSON.parse(localStorage.getItem(checkoutDraftKey) || "null");
-    return saved ? { ...empty, ...saved, customer: { ...empty.customer, ...saved.customer, recipient_code: "" }, shipping: { ...empty.shipping, ...saved.shipping, recipient_code: undefined } } : empty;
-  } catch { return empty; }
+    const saved = JSON.parse(sessionStorage.getItem(checkoutDraftKey) || "null");
+    if (!saved || !Number.isFinite(saved.expiresAt) || saved.expiresAt <= Date.now()) {
+      clearCheckoutDraft();
+      return empty;
+    }
+    const { recipient_code: _ignored, ...safeShipping } = saved.shipping || {};
+    return {
+      customer: { ...empty.customer, ...saved.customer, recipient_code: "" },
+      shipping: { ...empty.shipping, ...safeShipping },
+      couponCode: typeof saved.couponCode === "string" ? saved.couponCode : ""
+    };
+  } catch { clearCheckoutDraft(); return empty; }
 }
 
 
 function FirstPurchaseNotice() {
   return <div className="store-welcome-notice">
     <Tag size={16} aria-hidden="true"/>
-    <p><strong>10% OFF na primeira compra</strong><span>Libere seu cupom com CPF e WhatsApp. Ele acumula com os 5% no Pix.</span></p>
-    <a href="/minha-conta">Liberar meu cupom <ArrowRight size={14} aria-hidden="true"/></a>
+    <p><strong>Benefício de primeira compra</strong><span>Consulte a oferta vigente com CPF e WhatsApp em Minha conta.</span></p>
+    <a href="/minha-conta">Consultar meu benefício <ArrowRight size={14} aria-hidden="true"/></a>
   </div>;
 }
 export default function Storefront() {
@@ -129,8 +215,31 @@ export default function Storefront() {
   const [sort, setSort] = useState("relevancia");
   const [menuOpen, setMenuOpen] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
+  const cartDialogRef = useStoreDialog(cartOpen, () => setCartOpen(false));
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMenuOpen(false);
+        menuButtonRef.current?.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [menuOpen]);
   const [storefrontSettings, setStorefrontSettings] = useState<StorefrontSettings | null>(null);
   const [bannerIndex,setBannerIndex]=useState(0);
+  const [bannerPaused,setBannerPaused]=useState(false);
+  const [bannerHovered,setBannerHovered]=useState(false);
+  const [bannerFocused,setBannerFocused]=useState(false);
+  const [reducedMotion,setReducedMotion]=useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  useEffect(() => {
+    const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const updatePreference = () => setReducedMotion(preference.matches);
+    preference.addEventListener("change", updatePreference);
+    return () => preference.removeEventListener("change", updatePreference);
+  }, []);
   const bannerTouchStart=useRef<number|null>(null);
   const layout=storefrontSettings?.layout_config;
   const activeBanners=(Array.isArray(layout?.banners)?layout.banners:[]).filter(b=>b.enabled&&/^https:\/\//.test(b.url));
@@ -141,10 +250,10 @@ export default function Storefront() {
   const currentBanner=activeBanners[currentIndex];
   const advanceBanner=(step:number)=>setBannerIndex(i=>(i+step+activeBanners.length)%activeBanners.length);
   useEffect(()=>{
-    if(bannerMode!=="auto"||activeBanners.length<2)return;
+    if(bannerMode!=="auto"||activeBanners.length<2||bannerPaused||bannerHovered||bannerFocused||reducedMotion)return;
     const timer=window.setInterval(()=>setBannerIndex(i=>(i+1)%activeBanners.length),bannerInterval*1000);
     return()=>window.clearInterval(timer);
-  },[bannerMode,bannerInterval,activeBanners.length]);
+  },[bannerMode,bannerInterval,activeBanners.length,bannerPaused,bannerHovered,bannerFocused,reducedMotion]);
   useEffect(()=>{setBannerIndex(bannerMode==="fixed"&&fixedIndex>=0?fixedIndex:0);},[layout?.fixed_banner_id,bannerMode,activeBanners.length]);
 
   const [catalogReady, setCatalogReady] = useState(false);
@@ -302,7 +411,8 @@ export default function Storefront() {
 
   useEffect(() => {
     if (!customerSupabase) return;
-    const { data: { subscription } } = customerSupabase.auth.onAuthStateChange((_event, session) => {
+    const { data: { subscription } } = customerSupabase.auth.onAuthStateChange((event, session) => {
+      if (event === "SIGNED_OUT") { clearCheckoutDraft(); setCheckoutDraft(emptyCheckoutDraft()); }
       setCustomerUser(session?.user ?? null);
       setCustomerAuthResolved(true);
     });
@@ -447,12 +557,16 @@ export default function Storefront() {
   }, [cartOpen, view]);
 
   useEffect(() => {
-    localStorage.setItem(checkoutDraftKey, JSON.stringify({
-      ...checkoutDraft,
-      customer: { ...checkoutDraft.customer, recipient_code: undefined },
-      shipping: { ...checkoutDraft.shipping, recipient_code: undefined },
-    }));
-  }, [checkoutDraft]);
+    if (view !== "checkout") return;
+    try {
+      sessionStorage.setItem(checkoutDraftKey, JSON.stringify({
+        expiresAt: Date.now() + checkoutDraftTtlMs,
+        couponCode: checkoutDraft.couponCode,
+        customer: { ...checkoutDraft.customer, recipient_code: undefined },
+        shipping: { ...checkoutDraft.shipping, recipient_code: undefined },
+      }));
+    } catch { /* In-memory draft stays available when storage is blocked. */ }
+  }, [checkoutDraft, view]);
 
   const availableCategories = useMemo(() => ["Todas", ...["Prata 925", ...categories].filter(item => products.some(product => matchesCatalogCategory(product, item)))], [products]);
   const availableProductTypes = useMemo(
@@ -708,7 +822,8 @@ export default function Storefront() {
       if (!removed) toast.error("Pedido criado. A lista do carrinho poderá levar um instante para atualizar.");
       checkoutReservation.current = null;
       setAppliedCoupon(null);
-      localStorage.removeItem(checkoutDraftKey);
+      clearCheckoutDraft();
+      setCheckoutDraft(emptyCheckoutDraft());
       checkoutIdempotencyKey.current = null;
       window.location.assign(payment.data.url);
       return;
@@ -726,8 +841,8 @@ export default function Storefront() {
   };
 
   const freeShippingGap = Math.max(0, Math.round(freeShippingThreshold * 100) - Math.round(subtotal * 100)) / 100;
-  const cartDrawer = (cartOpen && <div className="store-cart-backdrop" onClick={() => setCartOpen(false)}><aside className="store-cart-drawer" onClick={e => e.stopPropagation()} aria-label="Carrinho de compras">
-      <div className="store-cart-drawer-head"><div><p className="store-kicker">SEU PEDIDO</p><h2>Carrinho</h2></div><button onClick={() => setCartOpen(false)} aria-label="Fechar carrinho"><X size={19}/></button></div>
+  const cartDrawer = (cartOpen && <div className="store-cart-backdrop" onClick={() => setCartOpen(false)}><div ref={cartDialogRef} className="store-cart-drawer" role="dialog" aria-modal="true" aria-labelledby="store-cart-title" tabIndex={-1} onClick={e => e.stopPropagation()}>
+      <div className="store-cart-drawer-head"><div><p className="store-kicker">SEU PEDIDO</p><h2 id="store-cart-title">Carrinho</h2></div><button type="button" onClick={() => setCartOpen(false)} aria-label="Fechar carrinho"><X size={19}/></button></div>
       {!cartReady ? <div className="store-cart-empty" role="status">
         <p>{cartSyncError ? "Não foi possível sincronizar o carrinho." : "Sincronizando carrinho…"}</p>
         {cartSyncError && <button className="store-primary-cta" type="button" onClick={() => void refreshCart()}>Tentar novamente</button>}
@@ -742,7 +857,7 @@ export default function Storefront() {
             <span><strong>Frete grátis em Palmas</strong><br/>{freeShippingGap > 0 ? `Faltam ${formatMoney(freeShippingGap)} no subtotal.` : "Seu subtotal atingiu o mínimo."} Confirme se o endereço é atendido no checkout.</span>
           </p>}<small><strong>Entrega em Palmas:</strong> até 11h, previsão para o mesmo dia útil; após 11h, próximo dia útil, sujeita à confirmação do pagamento.</small><CartGiftProgress missions={giftMissions} netSubtotal={subtotal - merchandiseDiscount(subtotal, appliedCoupon)} products={products} contribution={price => price - merchandiseDiscount(subtotal + price, appliedCoupon) + merchandiseDiscount(subtotal, appliedCoupon)} cartIds={new Set(cart.map(item => String(item.id)))} onAdd={addToCart} />{cartHasStockIssue && !ownsCurrentReservation && <p className="cart-stock-notice">Remova os itens indisponíveis ou ajuste as quantidades para finalizar.</p>}<button className="store-primary-cta" disabled={checkoutBlocked} onClick={() => { setCartOpen(false); goCheckout(); }}>Finalizar compra <ArrowRight size={16}/></button><button className="store-cart-whatsapp" onClick={() => askAboutCart(cart)}><MessageCircle size={14}/> Falar sobre o pedido</button><button className="store-cart-continue" onClick={() => setCartOpen(false)}>Continuar comprando</button></div>
       </> : <div className="store-cart-empty"><ShoppingBag size={30}/><h3>Seu carrinho está vazio.</h3><p>Escolha uma peça especial para começar.</p><button className="store-primary-cta" onClick={() => { setCartOpen(false); if (view !== "store") backToStore(); }}>Ver coleção <ArrowRight size={15}/></button></div>}
-    </aside></div>);
+    </div></div>);
 
   if (view === "account") {
     return <CustomerAccount returnToCheckout={returnToCheckoutRef.current} onBack={() => {
@@ -816,13 +931,14 @@ export default function Storefront() {
     }} onReview={submitReview} paymentLoading={paymentLoading} trackingLoading={trackingLoading} />;
   }
 
-  return <div className={`storefront violetta-theme-${layout?.decorations!==false&&["christmas","newyear","romantic"].includes(layout?.theme||"")?layout?.theme:"original"}`} style={{...(layout?.background?{"--violetta-bg":layout.background}:{}),...(layout?.primary?{"--violetta-primary":layout.primary}:{}),fontFamily:layout?.font==="modern"?"Arial, sans-serif":layout?.font==="soft"?"Trebuchet MS, sans-serif":undefined} as React.CSSProperties}>
+  return <div className={`storefront violetta-theme-${layout?.decorations!==false&&["christmas","newyear","romantic"].includes(layout?.theme||"")?layout?.theme:"original"}`} style={{...(layout?.background?{"--violetta-bg":layout.background}:{}),...(layout?.primary?{"--violetta-primary":layout.primary,"--violetta-cta-text":readableTextColor(layout.primary)}:{}),fontFamily:layout?.font==="modern"?"Arial, sans-serif":layout?.font==="soft"?"Trebuchet MS, sans-serif":undefined} as React.CSSProperties}>
+    <a href="#main-content" className="store-skip-link">Pular para o conteúdo</a>
     <header className="store-header">
       <a className="store-logo" href="/loja" onClick={(e) => { e.preventDefault(); backToStore(); }}>
         <img className="store-logo-image" src={logoSrc} alt="Violetta Prata 925 e Semijoias" />
         <span><strong>Violetta</strong><small>PRATA 925 · SEMIJOIAS</small></span>
       </a>
-      <nav className={menuOpen ? "store-nav open" : "store-nav"}>
+      <nav id="store-main-nav" aria-label="Navegação principal" className={menuOpen ? "store-nav open" : "store-nav"}>
         <a href="#novidades" onClick={() => setMenuOpen(false)}>Novidades</a>
         <a href="#mais-vendidos" onClick={() => setMenuOpen(false)}>Mais vendidos</a>
         {showCategories && <a href="#categorias" onClick={() => setMenuOpen(false)}>Categorias</a>}
@@ -832,13 +948,13 @@ export default function Storefront() {
         <a className="store-admin-link" href="/minha-conta" title={customerSignedIn ? "Abrir minha conta" : "Entrar ou criar uma conta"} onClick={(e) => { e.preventDefault(); window.history.pushState({}, "", "/minha-conta"); setView("account"); setMenuOpen(false); window.scrollTo({top:0,behavior:"smooth"}); }}><User size={15}/><span>{customerSignedIn ? (customerName ? `Olá, ${customerName.split(/\s+/)[0]}` : "Minha conta") : "Entrar"}</span></a>
         
         <button className="store-header-search" onClick={() => document.getElementById("colecao")?.scrollIntoView({behavior:"smooth"})} aria-label="Buscar peças"><Search size={17}/></button>
-        <button className="store-cart-button" onClick={openCart} aria-label={cartCount ? `Abrir carrinho com ${cartCount} ${cartCount === 1 ? "item" : "itens"}` : "Abrir carrinho"}><ShoppingBag size={18}/>{cartCount > 0 && <b>{cartCount > 99 ? "99+" : cartCount}</b>}</button>
-        <button className="store-menu-button" aria-label="Abrir menu" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X size={20} /> : <Menu size={20} />}</button>
+        <button className="store-cart-button" onClick={openCart} aria-haspopup="dialog" aria-expanded={cartOpen} aria-label={cartCount ? `Abrir carrinho com ${cartCount} ${cartCount === 1 ? "item" : "itens"}` : "Abrir carrinho"}><ShoppingBag size={18}/>{cartCount > 0 && <b>{cartCount > 99 ? "99+" : cartCount}</b>}</button>
+        <button ref={menuButtonRef} className="store-menu-button" aria-label={menuOpen ? "Fechar menu" : "Abrir menu"} aria-expanded={menuOpen} aria-controls="store-main-nav" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? <X size={20} /> : <Menu size={20} />}</button>
       </div>
     </header>
 
     {cartDrawer}
-    <main>
+    <main id="main-content" tabIndex={-1}>
       {storefrontSettings?.top_banner_enabled && <div className="store-promo-bar"><span><Truck size={14}/> {storefrontSettings.top_banner_text}</span><b>{storefrontSettings.top_banner_message}</b>{storefrontSettings.top_banner_cta && <a href={storefrontSettings.top_banner_cta_url || "#novidades"}>{storefrontSettings.top_banner_cta} <ArrowRight size={12}/></a>}</div>}
 
       {customerAuthResolved && !customerSignedIn && firstPurchaseCheckComplete && !hasMadeFirstPurchase && <FirstPurchaseNotice/>}
@@ -853,15 +969,15 @@ export default function Storefront() {
           <p className="store-hero-text">{storefrontSettings?.hero_subtitle || "Descubra peças escolhidas para valorizar cada detalhe. Elegância, delicadeza e personalidade em uma só vitrine."}</p>
           <div className="store-hero-actions"><a className="store-primary-cta" href={launches.length ? "#lancamentos" : catalogReady && !products.length ? "#em-breve" : "#colecao"}>{catalogReady && !products.length ? "Em breve" : catalogReady ? (storefrontSettings?.hero_cta || "Comprar agora") : "Ver coleção"} <ArrowRight size={16} /></a>{showCategories && <a className="store-text-link" href="#categorias">Ver categorias</a>}</div>
         </div>
-        <div className="store-hero-art" onMouseEnter={()=>{if(bannerMode==="hover"&&activeBanners.length>1)advanceBanner(1);}} onTouchStart={e=>{bannerTouchStart.current=e.touches[0]?.clientX??null;}} onTouchEnd={e=>{if(bannerTouchStart.current===null||activeBanners.length<2)return;const delta=e.changedTouches[0].clientX-bannerTouchStart.current;bannerTouchStart.current=null;if(Math.abs(delta)>45)advanceBanner(delta<0?1:-1);}} style={currentBanner ? undefined : storefrontSettings?.hero_image_url ? { backgroundImage: `linear-gradient(90deg, #332e2a22, transparent), url(${storefrontSettings.hero_image_url})` } : (latest[0]?.imageUrl || launches[0]?.imageUrl) ? { backgroundImage: `linear-gradient(90deg, #332e2a22, transparent), url(${latest[0]?.imageUrl || launches[0]?.imageUrl})` } : undefined}>
+        <div className="store-hero-art" onMouseEnter={()=>{setBannerHovered(true);if(bannerMode==="hover"&&!reducedMotion&&activeBanners.length>1)advanceBanner(1);}} onMouseLeave={()=>setBannerHovered(false)} onFocusCapture={()=>setBannerFocused(true)} onBlurCapture={e=>{if(!e.currentTarget.contains(e.relatedTarget))setBannerFocused(false);}} onTouchStart={e=>{bannerTouchStart.current=e.touches[0]?.clientX??null;}} onTouchEnd={e=>{if(bannerTouchStart.current===null||activeBanners.length<2)return;const delta=e.changedTouches[0].clientX-bannerTouchStart.current;bannerTouchStart.current=null;if(Math.abs(delta)>45)advanceBanner(delta<0?1:-1);}} style={currentBanner ? undefined : storefrontSettings?.hero_image_url ? { backgroundImage: `linear-gradient(90deg, #332e2a22, transparent), url(${storefrontSettings.hero_image_url})` } : (latest[0]?.imageUrl || launches[0]?.imageUrl) ? { backgroundImage: `linear-gradient(90deg, #332e2a22, transparent), url(${latest[0]?.imageUrl || launches[0]?.imageUrl})` } : undefined}>
           {currentBanner&&<picture className="violetta-banner-picture">{currentBanner.mobile_url&&<source media="(max-width: 700px)" srcSet={currentBanner.mobile_url}/>}<img src={currentBanner.url} alt={currentBanner.title||"Banner da Violetta"} loading="eager" fetchPriority="high"/></picture>}
           {!currentBanner && !storefrontSettings?.hero_image_url && !latest[0]?.imageUrl && <><div className="hero-orbit orbit-one" /><div className="hero-orbit orbit-two" /><div className="hero-gem"><Gem size={82} strokeWidth={1} /></div></>}
           {currentBanner && activeBanners.length>1 && <>
            {layout?.banner_arrows!==false&&<div style={{position:"absolute",inset:"50% 10px auto",transform:"translateY(-50%)",zIndex:4,display:"flex",justifyContent:"space-between",pointerEvents:"none"}}>
-             <button type="button" aria-label="Banner anterior" onClick={()=>advanceBanner(-1)} style={{pointerEvents:"auto",border:0,borderRadius:"50%",background:"rgba(255,255,255,.88)",color:"#40332e",width:38,height:38,cursor:"pointer"}}><ArrowLeft size={19}/></button>
-             <button type="button" aria-label="Próximo banner" onClick={()=>advanceBanner(1)} style={{pointerEvents:"auto",border:0,borderRadius:"50%",background:"rgba(255,255,255,.88)",color:"#40332e",width:38,height:38,cursor:"pointer"}}><ArrowRight size={19}/></button>
+             <button type="button" aria-label="Banner anterior" onClick={()=>advanceBanner(-1)} style={{pointerEvents:"auto",border:0,borderRadius:"50%",background:"rgba(255,255,255,.88)",color:"#40332e",width:44,height:44,cursor:"pointer"}}><ArrowLeft size={19}/></button>
+             <button type="button" aria-label="Próximo banner" onClick={()=>advanceBanner(1)} style={{pointerEvents:"auto",border:0,borderRadius:"50%",background:"rgba(255,255,255,.88)",color:"#40332e",width:44,height:44,cursor:"pointer"}}><ArrowRight size={19}/></button>
            </div>}
-           <div className="violetta-banner-controls" aria-label="Escolher banner">{activeBanners.map((b,i)=><button type="button" key={b.id} className={i===currentIndex?"selected":""} aria-label={`Banner ${i+1}`} aria-current={i===currentIndex?"true":undefined} onClick={()=>setBannerIndex(i)}/>)}</div>
+           <div className="violetta-banner-controls" role="group" aria-label="Escolher banner">{bannerMode==="auto"&&!reducedMotion&&<button type="button" className="banner-pause" aria-label={bannerPaused?"Retomar passagem automática dos banners":"Pausar passagem automática dos banners"} onClick={()=>setBannerPaused(value=>!value)}>{bannerPaused?"▶":"Ⅱ"}</button>}{activeBanners.map((b,i)=><button type="button" key={b.id} className={i===currentIndex?"selected":""} aria-label={`Banner ${i+1}: ${b.title || "Coleção Violetta"}`} aria-current={i===currentIndex?"true":undefined} onClick={()=>setBannerIndex(i)}/>)}</div>
           </>}
           <span className="hero-stamp"><Heart size={18} strokeWidth={1.5} /><strong>Violetta</strong><b>PRATA 925 · SEMIJOIAS</b></span>
         </div>
@@ -871,7 +987,7 @@ export default function Storefront() {
         <div className="store-section-heading catalog-heading"><div><p className="store-kicker">A COLEÇÃO</p><h2>Encontre o seu brilho.</h2><p className="catalog-intro">Explore joias, semi-joias e acessórios escolhidos para você.</p></div>{catalogReady && <span>{filtered.length} {filtered.length === 1 ? "peça" : "peças"}</span>}</div>
         {catalogReady && products.length > 0 && <div className="catalog-toolbar">
           <div className="catalog-search"><Search size={17} /><input aria-label="Buscar produtos" placeholder="Buscar uma peça..." value={query} onChange={event => setQuery(event.target.value)} /><button className="catalog-clear" onClick={() => setQuery("")} aria-label="Limpar busca" disabled={!query}><X size={14}/></button></div>
-          {(query || category !== "Todas" || typeFilter !== "todos") && <button className="catalog-clear-filters" onClick={() => { setQuery(""); setCategory("Todas"); setTypeFilter("todos"); }}>Limpar filtros</button>}<div className="catalog-toolbar-row"><div className="category-list">{availableCategories.map(item => <button aria-pressed={category === item} className={category === item ? "selected" : ""} key={item} onClick={() => setCategory(item)}>{item}</button>)}</div><div className="catalog-toolbar-actions"><label className="catalog-sort">Ordenar<select value={sort} onChange={event => setSort(event.target.value)}><option value="relevancia">Relevância</option><option value="novidades">Novidades</option><option value="menor-preco">Menor preço</option><option value="maior-preco">Maior preço</option><option value="estoque">Disponibilidade</option></select></label><span className="catalog-result-count">{filtered.length} {filtered.length === 1 ? "peça encontrada" : "peças encontradas"}</span></div></div><div className="catalog-type-filter" aria-label="Filtrar por tipo de peça"><span>Tipo de peça</span><div className="category-list"><button className={typeFilter === "todos" ? "selected" : ""} onClick={() => setTypeFilter("todos")}>Todos</button>{availableProductTypes.map(type => <button className={typeFilter === type.key ? "selected" : ""} key={type.key} onClick={() => setTypeFilter(type.key)}>{type.label}</button>)}</div></div>
+          {(query || category !== "Todas" || typeFilter !== "todos") && <button className="catalog-clear-filters" onClick={() => { setQuery(""); setCategory("Todas"); setTypeFilter("todos"); }}>Limpar filtros</button>}<div className="catalog-toolbar-row"><div className="category-list">{availableCategories.map(item => <button aria-pressed={category === item} className={category === item ? "selected" : ""} key={item} onClick={() => setCategory(item)}>{item}</button>)}</div><div className="catalog-toolbar-actions"><label className="catalog-sort">Ordenar<select value={sort} onChange={event => setSort(event.target.value)}><option value="relevancia">Relevância</option><option value="novidades">Novidades</option><option value="menor-preco">Menor preço</option><option value="maior-preco">Maior preço</option><option value="estoque">Disponibilidade</option></select></label><span className="catalog-result-count" role="status" aria-live="polite" aria-atomic="true">{filtered.length} {filtered.length === 1 ? "peça encontrada" : "peças encontradas"}</span></div></div><div className="catalog-type-filter" role="group" aria-label="Filtrar por tipo de peça"><span>Tipo de peça</span><div className="category-list"><button aria-pressed={typeFilter === "todos"} className={typeFilter === "todos" ? "selected" : ""} onClick={() => setTypeFilter("todos")}>Todos</button>{availableProductTypes.map(type => <button aria-pressed={typeFilter === type.key} className={typeFilter === type.key ? "selected" : ""} key={type.key} onClick={() => setTypeFilter(type.key)}>{type.label}</button>)}</div></div>
         </div>}
         {!catalogReady ? (catalogLoadError
           ? <div className="empty-catalog"><h3>Não foi possível carregar as peças.</h3><p>Tente novamente para ver a coleção.</p><button type="button" onClick={retryCatalog}>Tentar novamente</button></div>
@@ -946,6 +1062,7 @@ export default function Storefront() {
     </main>
 
     <footer className="store-footer" id="contato">
+      <h2 className="store-visually-hidden">Informações e atendimento</h2>
       <div className="footer-main">
         <section className="footer-column">
           <h3>Departamentos</h3>
@@ -1007,7 +1124,7 @@ export function ProductCard({ product, onAdd, onBuyNow, onAsk, onOpen, featured 
   const discountPercent = Number(product.discountPercent ?? (hasDiscount ? Math.round((1 - product.price / compareAtPrice) * 100) : 0));
   const maxNoInterestInstallments = interestFreeLimit(product.price);
   const pixDisplayPrice = Number(product.pixPrice || (Number(product.price) * 0.95));
-  const installmentNote = `Até ${maxNoInterestInstallments}x sem juros no InfinitePay, conforme condições do checkout`;
+  const installmentNote = `Até ${maxNoInterestInstallments}x sem juros`;
   const primaryImage = product.imageUrls?.[0] || product.imageUrl;
   const secondaryImage = product.imageUrls?.[1];
   const requestSecondaryImage = () => {
@@ -1035,7 +1152,7 @@ export function ProductCard({ product, onAdd, onBuyNow, onAsk, onOpen, featured 
         <div className="product-price-stack">
           {hasDiscount && <span className="product-compare-price">{formatMoney(compareAtPrice)}</span>}
           <strong>{formatMoney(product.price)} <small>preço da peça</small></strong>
-          <span className="product-installments">{installmentNote}</span><span className="product-installments">No Pix: <b>{formatMoney(pixDisplayPrice)}</b> (5% de desconto)</span>
+          <span className="product-installments" title="Conforme condições do checkout no InfinitePay">{installmentNote}</span><span className="product-installments">No Pix: <b>{formatMoney(pixDisplayPrice)}</b> (5% de desconto)</span>
           {hasDiscount && <span className="product-discount">-{discountPercent}% OFF</span>}
         </div>
         
@@ -1054,17 +1171,19 @@ export function ProductDetail({ product, relatedProducts, onBack, onAdd, onBuyNo
   const maxQuantity = Math.max(1, Number(product.stock ?? 0));
   const gallery = Array.from(new Set([...(product.imageUrls || []), ...(product.imageUrl ? [product.imageUrl] : [])])).slice(0, 5);
   const [activeImage, setActiveImage] = useState(0);
+   const [imageZoomed, setImageZoomed] = useState(false);
   const [quantity, setQuantity] = useState(1);
   const productSize = product.size?.trim() || product.name.match(/\b\d+(?:[,.]\d+)?\s*(?:mm|cm)\b/i)?.[0];
   const adjustQuantity = (delta: number) => setQuantity(current => Math.min(maxQuantity, Math.max(1, current + delta)));
   return <div className="storefront checkout-page">
-    <header className="store-header"><button className="checkout-back" onClick={onBack}><ArrowLeft size={16}/> Voltar para a loja</button><a className="store-logo" href="/loja" onClick={event => { event.preventDefault(); onBack(); }}><img className="store-logo-image" src={logoSrc} alt="Violetta Prata 925 e Semijoias" /><span><strong>Violetta</strong><small>PRATA 925 · SEMIJOIAS</small></span></a><button className="store-cart-button" onClick={onCart} aria-label={cartCount ? `Abrir carrinho com ${cartCount} ${cartCount === 1 ? "item" : "itens"}` : "Abrir carrinho"}><ShoppingBag size={18}/>{cartCount > 0 && <b>{cartCount > 99 ? "99+" : cartCount}</b>}</button></header>
+    {!preview && <a href="#main-content" className="store-skip-link">Pular para o conteúdo</a>}
+    <header className="store-header"><button className="checkout-back" onClick={onBack}><ArrowLeft size={16}/> Voltar para a loja</button><a className="store-logo" href="/loja" onClick={event => { event.preventDefault(); onBack(); }}><img className="store-logo-image" src={logoSrc} alt="Violetta Prata 925 e Semijoias" /><span><strong>Violetta</strong><small>PRATA 925 · SEMIJOIAS</small></span></a><button className="store-cart-button" onClick={onCart} aria-haspopup="dialog" aria-label={cartCount ? `Abrir carrinho com ${cartCount} ${cartCount === 1 ? "item" : "itens"}` : "Abrir carrinho"}><ShoppingBag size={18}/>{cartCount > 0 && <b>{cartCount > 99 ? "99+" : cartCount}</b>}</button></header>
     {cartDrawer}
     <div className="product-detail-promo"><span>VIOLETTA JOIAS E SEMIJOIAS</span><b>Detalhes escolhidos para acompanhar seus momentos.</b></div>
-    <main className="product-detail-page">
+    <main id={preview ? undefined : "main-content"} tabIndex={preview ? undefined : -1} className="product-detail-page">
       <div className="product-detail-image-wrap">
         <button className="product-detail-back" onClick={onBack}><ArrowLeft size={15}/> Voltar para a coleção</button>
-        <div className="product-detail-image" style={gallery[activeImage] ? { backgroundImage: `url(${gallery[activeImage]})` } : undefined}>{!gallery[activeImage] && <Gem size={80} strokeWidth={1}/>}<span className="product-detail-category">{product.category}</span></div>{gallery.length > 1 && <div className="product-detail-thumbnails" aria-label="Fotos do produto">{gallery.map((url,index)=><button type="button" key={url+index} className={activeImage===index ? "active" : ""} onClick={()=>setActiveImage(index)} aria-label={`Ver foto ${index+1}`}><img src={url} alt={`${product.name} - foto ${index+1}`} /></button>)}</div>}
+        <div className={`product-detail-image${imageZoomed ? " is-zoomed" : ""}`}>{gallery[activeImage] ? <><img className="product-detail-main-photo" src={gallery[activeImage]} alt={`${product.name} — ${product.material || product.category}, foto ${activeImage+1}`} loading="eager" decoding="async" fetchPriority={preview ? "auto" : "high"} /><button type="button" className="product-detail-zoom-button" aria-pressed={imageZoomed} aria-label={imageZoomed ? "Reduzir foto do produto" : "Ampliar foto do produto"} onClick={()=>setImageZoomed(value=>!value)}>{imageZoomed ? "Reduzir foto" : "Ampliar foto"}</button></> : <Gem size={80} strokeWidth={1} aria-hidden="true"/>}<span className="product-detail-category">{product.category}</span></div>{gallery.length > 1 && <div className="product-detail-thumbnails" role="group" aria-label="Fotos do produto">{gallery.map((url,index)=><button type="button" key={url+index} className={activeImage===index ? "active" : ""} onClick={()=>{setActiveImage(index);setImageZoomed(false);}} aria-pressed={activeImage===index} aria-label={`Ver foto ${index+1} de ${gallery.length}`}><img src={url} alt="" loading="lazy" decoding="async" /></button>)}</div>}
       </div>
       <div className="product-detail-copy">
         <p className="store-kicker">{product.category}</p><p className="product-material">{product.material}</p><h1>{product.name}</h1>
@@ -1145,6 +1264,7 @@ function Checkout({ checkoutBlocked, ownsCurrentReservation, onRemove, onCouponC
   const [couponValue, setCouponValue] = useState(0);
   const [couponDiscount, setCouponDiscount] = useState(0); const [couponApplied, setCouponApplied] = useState(false); const [couponGiftDescription, setCouponGiftDescription] = useState("");
   const [quickPurchaseOpen, setQuickPurchaseOpen] = useState(false);
+  const quickPurchaseDialogRef = useStoreDialog(quickPurchaseOpen, () => setQuickPurchaseOpen(false));
   const [quickPurchaseBusy, setQuickPurchaseBusy] = useState(false);
   const [quickPurchase, setQuickPurchase] = useState({ name: draft.customer.name || "", phone: draft.customer.phone || "", address: "" });
   useEffect(() => {
@@ -1371,7 +1491,7 @@ function Checkout({ checkoutBlocked, ownsCurrentReservation, onRemove, onCouponC
   ] : [{id:"outside-palmas",company:"Violetta",service:"Frete a combinar",price:0,delivery_time:0}]) : [];
   const shippingOption: ShippingOption | null = shippingOptions.find(option => String(option.id) === String(shipping.shipping_option?.id)) || shippingOptions[0] || null;
   const shippingPrice=shippingOption?.price||0;
-  const beyondDeliveryRadius=isPalmas&&distanceKmValue!==null&&distanceKmValue>17.9;
+  const beyondDeliveryRadius=isPalmas&&serverShippingQuote?.serviceable===false;
   const appliedCoupon = couponApplied ? { type: couponType, value: couponValue } : null;
   const productDiscount = merchandiseDiscount(subtotal, appliedCoupon);
   const shippingDiscount = couponApplied && couponType === "FREIGHT"
@@ -1500,8 +1620,9 @@ function Checkout({ checkoutBlocked, ownsCurrentReservation, onRemove, onCouponC
     setQuickPurchaseBusy(false);
   };
   return <div className="storefront checkout-page">
+    <a href="#main-content" className="store-skip-link">Pular para o conteúdo</a>
     <header className="store-header"><button className="checkout-back" onClick={onBack}><ArrowLeft size={16}/> Voltar para a loja</button><span className="store-logo"><span className="store-logo-mark"><Gem size={19}/></span><span><strong>Violetta</strong><small>PRATA 925 · SEMIJOIAS</small></span></span><span className="checkout-secure">Checkout seguro</span></header>
-    <main className="checkout-layout"><form className="checkout-form" onSubmit={submit}>
+    <main id="main-content" tabIndex={-1} className="checkout-layout"><form className="checkout-form" onSubmit={submit}>
       <div className="checkout-title"><div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:14}}><span className="payment-methods"><span>1. Dados</span><span>2. Entrega</span><span>3. Pagamento</span></span></div><p className="store-kicker">FINALIZAR PEDIDO</p><h1>Quase seu.</h1><p>Preencha seus dados para reservar as peças e gerar seu pedido. O endereço será usado para organizar a entrega.</p><small style={{display:"block",marginTop:8}}><span style={{color:"#c0392b"}}>*</span> Campos obrigatórios.</small>{customerAuthResolved && !customerUser && <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:14,flexWrap:"wrap",padding:"14px 16px",marginTop:18,border:"1px solid #eadde2",borderRadius:12,background:"#fffafc"}}><div style={{minWidth:200,flex:"1 1 220px"}}><strong style={{display:"block",fontSize:14,color:"#553744"}}>Já é cliente Violetta?</strong><span style={{display:"block",fontSize:13,color:"#765e68",marginTop:4}}>Entre para usar o mesmo carrinho em outros dispositivos e preencher seus dados. É opcional: você também pode comprar como visitante.</span></div><button type="button" className="shipping-quote-button" onClick={onLogin} style={{margin:0,whiteSpace:"nowrap"}}>Entrar ou criar conta</button></div>}</div><div className="checkout-final-note" style={{marginTop:12}}><CalendarDays size={16}/><span><strong>Prazo de entrega:</strong> pedidos confirmados até as 11h têm previsão de entrega no mesmo dia. Após as 11h, a previsão é para o próximo dia útil. À tarde, há atendimento, mas não realizamos entregas.</span></div>
       <section className="checkout-section"><h2><User size={17}/> Seus dados</h2><div className="checkout-grid"><label>Nome completo <span style={{color:"#c0392b"}}>*</span><input required autoComplete="name" value={customer.name} onChange={e=>updateCustomer("name",e.target.value)}/></label><label>E-mail <span style={{color:"#c0392b"}}>*</span><input required type="email" autoComplete="email" value={customer.email} onChange={e=>updateCustomer("email",e.target.value)}/></label><label>WhatsApp <span style={{color:"#c0392b"}}>*</span><input required autoComplete="tel" value={customer.phone} onChange={e=>updateCustomer("phone",formatPhone(e.target.value))}/></label>{cpfOwner ? <div>
         <strong>CPF da conta</strong>
@@ -1514,12 +1635,12 @@ function Checkout({ checkoutBlocked, ownsCurrentReservation, onRemove, onCouponC
         )}
       </div> : <label>CPF <span style={{color:"#c0392b"}}>*</span><input required inputMode="numeric" maxLength={14} autoComplete="off" value={customer.recipient_code} onChange={e=>updateCustomer("recipient_code",formatCPF(e.target.value))} placeholder="000.000.000-00"/></label>}</div></section>
       <section className="checkout-section"><h2><Truck size={17}/> Entrega</h2><div className="checkout-final-note"><Truck size={16}/><span><strong>Quando recebo?</strong> {deliveryMessage(shipping) || DELIVERY_POLICY_TEXT}</span></div>{savedAddresses.length>0&&<label style={{display:"block",marginBottom:14}}>Usar endereço salvo<select value="" onChange={e=>chooseSavedAddress(e.target.value)}><option value="">Selecionar outro endereço salvo…</option>{savedAddresses.map((address:any)=><option key={address.id} value={address.id}>{address.label||"Endereço"}{address.is_default?" (padrão)":""} — {address.address}, {address.number} · {address.city}/{address.state}</option>)}</select><small>O endereço padrão já foi preenchido. Você pode escolher outro salvo.</small></label>}<div className="checkout-grid"><label>CEP <span style={{color:"#c0392b"}}>*</span><input required inputMode="numeric" value={shipping.postal_code} onChange={e=>fetchZip(e.target.value)} placeholder="00000-000"/>{zipLoading&&<small>Consultando CEP...</small>}</label><label className="wide">Endereço <span style={{color:"#c0392b"}}>*</span><input required={!pickupSelected} value={shipping.address} onChange={e=>updateShipping("address",e.target.value)}/></label><label>{isPalmas ? "Número do lote" : "Número"} <span style={{color:"#c0392b"}}>*</span><input required={!pickupSelected} value={shipping.number} onChange={e=>updateShipping("number",e.target.value)}/></label><label>Complemento<input value={shipping.complement} onChange={e=>updateShipping("complement",e.target.value)}/></label><label>Bairro <span style={{color:"#c0392b"}}>*</span><input required={!pickupSelected} value={shipping.neighborhood} onChange={e=>updateShipping("neighborhood",e.target.value)}/></label><label>Cidade <span style={{color:"#c0392b"}}>*</span><input required value={shipping.city} onChange={e=>updateShipping("city",e.target.value)}/></label><label>UF <span style={{color:"#c0392b"}}>*</span><input required maxLength={2} value={shipping.state} onChange={e=>updateShipping("state",e.target.value.toUpperCase())}/></label></div>
-        {<div className="checkout-final-note"><Truck size={16}/><span><strong>{(quotePending || distanceLoading)?"Calculando frete e distância pela rota viária…":distanceKmValue!==null?`${serverShippingQuote?.precision === "lot" ? "Distância até o lote" : serverShippingQuote?.precision === "cep" ? "Distância estimada pelo CEP" : "Distância estimada pelo endereço"}: ${distanceKmValue.toFixed(2).replace(".", ",")} km`:distanceError||"Preencha os dados do endereço e clique em Calcular frete."}</strong></span></div>}<button type="button" className="shipping-quote-button" onClick={handleCalculateShipping} disabled={distanceLoading}>{distanceLoading?"Calculando frete…":"Calcular frete"}</button>{beyondDeliveryRadius&&<div className="checkout-final-note"><Truck size={16}/><span>Entrega acima da faixa automática de 17,9 km. O frete será combinado diretamente com a loja.</span></div>}{shippingOptions.length>0&&<div className="shipping-options">{shippingOptions.map(option=><label className={"shipping-option "+(shippingOption?.id===option.id?"selected":"")} key={String(option.id)}><input type="radio" name="shipping-option" checked={shippingOption?.id===option.id} onChange={()=>setShipping(v=>({...v,shipping_option:option}))}/><span><strong>{option.company} · {option.service}</strong><small>{option.service === "Retirada no local" ? "Retire seu pedido no endereço da Violetta, sem cobrança de frete." : isPalmas && option.service !== "Frete a combinar" ? "Frete calculado pela rota viária entre a loja e o seu endereço." : "Para este endereço, o frete será negociado separadamente com a loja."}</small></span><b>{option.service === "Frete a combinar" ? "À parte" : option.price > 0 ? formatMoney(option.price) : "Grátis"}</b></label>)}</div>}
+        {<div className="checkout-final-note"><Truck size={16}/><span><strong>{(quotePending || distanceLoading)?"Calculando frete e distância pela rota viária…":distanceKmValue!==null?`${serverShippingQuote?.precision === "lot" ? "Distância até o lote" : serverShippingQuote?.precision === "cep" ? "Distância estimada pelo CEP" : "Distância estimada pelo endereço"}: ${distanceKmValue.toFixed(2).replace(".", ",")} km`:distanceError||"Preencha os dados do endereço e clique em Calcular frete."}</strong></span></div>}<button type="button" className="shipping-quote-button" onClick={handleCalculateShipping} disabled={distanceLoading}>{distanceLoading?"Calculando frete…":"Calcular frete"}</button>{beyondDeliveryRadius&&<div className="checkout-final-note"><Truck size={16}/><span>Este endereço está fora da área de entrega automática. O frete será combinado diretamente com a loja.</span></div>}{shippingOptions.length>0&&<div className="shipping-options">{shippingOptions.map(option=><label className={"shipping-option "+(shippingOption?.id===option.id?"selected":"")} key={String(option.id)}><input type="radio" name="shipping-option" checked={shippingOption?.id===option.id} onChange={()=>setShipping(v=>({...v,shipping_option:option}))}/><span><strong>{option.company} · {option.service}</strong><small>{option.service === "Retirada no local" ? "Retire seu pedido no endereço da Violetta, sem cobrança de frete." : isPalmas && option.service !== "Frete a combinar" ? "Frete calculado pela rota viária entre a loja e o seu endereço." : "Para este endereço, o frete será negociado separadamente com a loja."}</small></span><b>{option.service === "Frete a combinar" ? "À parte" : option.price > 0 ? formatMoney(option.price) : "Grátis"}</b></label>)}</div>}
         {!shippingOption&&!isPalmas&&<div className="checkout-final-note"><Truck size={16}/><span>Informe cidade e UF para visualizar como o frete será tratado.</span></div>}
         {customerUser && !pickupSelected && <label style={{display:"flex",alignItems:"flex-start",gap:10,marginTop:14,padding:"12px 14px",border:"1px solid #eadfe7",borderRadius:12,cursor:"pointer"}}><input type="checkbox" checked={saveCheckoutAddress} onChange={e=>setSaveCheckoutAddress(e.target.checked)} style={{width:18,height:18,flexShrink:0,marginTop:2}}/><span><strong>Salvar este endereço como padrão</strong><small style={{display:"block",marginTop:4}}>Usar automaticamente nas próximas compras. Você poderá alterar ou excluir em Minha conta.</small></span></label>}
       </section>
       <section className="checkout-section"><h2><Tag size={17}/> Cupom de desconto</h2>
-      <div className="checkout-first-purchase"><strong>🎁 Sua primeira compra merece um presente!</strong><p>Complete seu cadastro com WhatsApp e CPF para liberar os 10% de desconto na primeira compra. O cupom acumula com os 5% no Pix.</p>
+      <div className="checkout-first-purchase"><strong>🎁 Consulte o benefício da sua primeira compra</strong><p>Complete seu cadastro com WhatsApp e CPF para consultar o benefício vigente da primeira compra. Confira as condições antes de finalizar.</p>
       <button type="button" className="shipping-quote-button" onClick={()=>void claimFirstPurchase()} disabled={firstPurchaseBusy||couponBusy}>{firstPurchaseBusy?"Verificando benefício...":"Liberar meu cupom de primeira compra"}</button>
       {firstPurchaseNotice&&<small role="status">{firstPurchaseNotice}</small>}<small>O cupom aparece no resumo do pedido. Ao escolher Pix na InfinitePay, os 5% são aplicados sobre o valor já com o cupom.</small></div>
       <div className="checkout-grid"><label className="wide">Código do cupom<input value={couponCode} onChange={e=>{++couponRequest.current;onCouponChange(null);setCouponBusy(false);setCouponCode(e.target.value.toUpperCase());setCouponDiscount(0);setCouponApplied(false);setCouponGiftDescription("");setCouponError("")}} placeholder="EX.: BEMVINDO10"/></label><button type="button" className="shipping-quote-button" onClick={() => void applyCoupon()} disabled={couponBusy}>{couponBusy?"Validando...":"Aplicar cupom"}</button></div>{couponError&&<small>{couponError}</small>}{couponApplied&&<small>Cupom aplicado: {couponGiftDescription || (couponDiscount>0 ? "desconto de "+formatMoney(couponDiscount) : "benefício de primeira compra")}</small>}</section>
@@ -1550,7 +1671,7 @@ function Checkout({ checkoutBlocked, ownsCurrentReservation, onRemove, onCouponC
       </div>;
     })}<div className="checkout-total"><span>Subtotal</span><strong>{formatMoney(subtotal)}</strong></div><div className="checkout-total"><span>Frete</span><strong>{shippingOption?.service === "Frete a combinar" ? "À parte" : shippingOption ? (shippingOption.price === 0 ? "Grátis" : formatMoney(shippingOption.price)) : hasCompleteShippingAddress ? "A confirmar" : "A calcular"}</strong></div>{couponDiscount>0&&<div className="checkout-total"><span>Desconto</span><strong>- {formatMoney(couponDiscount)}</strong></div>}<div className="checkout-total grand"><span>Total antes do desconto no Pix</span><strong>{formatMoney(orderTotal)}</strong></div><CartGiftProgress missions={giftMissions} netSubtotal={subtotal - productDiscount} products={products} cartIds={new Set(cart.map(item => String(item.id)))} onAdd={onAddProduct} contribution={price => price - merchandiseDiscount(subtotal + price, appliedCoupon) + productDiscount} /><small>Até {interestFreeLimit(orderTotal)}x sem juros no cartão. A partir de {interestFreeLimit(orderTotal) + 1}x, a InfinitePay informa os juros antes de pagar.</small><p className="checkout-note">{shippingOption?.service === "Retirada no local" ? "O InfinitePay cobrará somente os produtos menos o desconto. A retirada não tem custo de frete." : shippingOption?.price ? "O InfinitePay cobrará os produtos, desconto e frete calculado para Palmas." : !hasCompleteShippingAddress ? "O frete será definido após informar o CEP e preencher o endereço completo." : "O InfinitePay cobrará somente os produtos menos o desconto. O frete, quando aplicável, será combinado e pago separadamente."}</p></aside>
     </main>
-    {quickPurchaseOpen && <div className="quick-purchase-overlay" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setQuickPurchaseOpen(false); }}><section className="quick-purchase-modal" role="dialog" aria-modal="true" aria-labelledby="quick-purchase-title"><button type="button" className="quick-purchase-close" onClick={() => setQuickPurchaseOpen(false)} aria-label="Fechar">×</button><p className="store-kicker">COMPRA MAIS RÁPIDA</p><h2 id="quick-purchase-title">Resolva pelo WhatsApp</h2><p className="quick-purchase-intro">Informe só o essencial. A equipe confirma disponibilidade, frete e envia o link ou as opções de pagamento.</p><form onSubmit={submitQuickPurchase}><label>Nome completo <span style={{color:"#c0392b"}}>*</span><input autoFocus required autoComplete="name" value={quickPurchase.name} onChange={event => setQuickPurchase(v => ({ ...v, name: event.target.value }))} /></label><label>WhatsApp com DDD <span style={{color:"#c0392b"}}>*</span><input required autoComplete="tel" inputMode="tel" value={quickPurchase.phone} onChange={event => setQuickPurchase(v => ({ ...v, phone: formatPhone(event.target.value) }))} placeholder="(63) 99999-9999" /></label><label>Endereço de entrega <span style={{color:"#c0392b"}}>*</span><textarea required rows={3} value={quickPurchase.address} onChange={event => setQuickPurchase(v => ({ ...v, address: event.target.value }))} placeholder="Rua, número, bairro, cidade e UF" /></label><small className="quick-purchase-note">Não precisa informar e-mail, CPF ou preencher o checkout completo.</small><button className="quick-purchase-submit" disabled={quickPurchaseBusy || !storeWhatsApp}><MessageCircle size={16}/>{quickPurchaseBusy ? "Preparando mensagem..." : "Continuar pelo WhatsApp"}</button></form></section></div>}
+    {quickPurchaseOpen && <div className="quick-purchase-overlay" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setQuickPurchaseOpen(false); }}><div ref={quickPurchaseDialogRef} className="quick-purchase-modal" role="dialog" aria-modal="true" aria-labelledby="quick-purchase-title" tabIndex={-1}><button type="button" className="quick-purchase-close" onClick={() => setQuickPurchaseOpen(false)} aria-label="Fechar">×</button><p className="store-kicker">COMPRA MAIS RÁPIDA</p><h2 id="quick-purchase-title">Resolva pelo WhatsApp</h2><p className="quick-purchase-intro">Informe só o essencial. A equipe confirma disponibilidade, frete e envia o link ou as opções de pagamento.</p><form onSubmit={submitQuickPurchase}><label>Nome completo <span style={{color:"#c0392b"}}>*</span><input required autoComplete="name" value={quickPurchase.name} onChange={event => setQuickPurchase(v => ({ ...v, name: event.target.value }))} /></label><label>WhatsApp com DDD <span style={{color:"#c0392b"}}>*</span><input required autoComplete="tel" inputMode="tel" value={quickPurchase.phone} onChange={event => setQuickPurchase(v => ({ ...v, phone: formatPhone(event.target.value) }))} placeholder="(63) 99999-9999" /></label><label>Endereço de entrega <span style={{color:"#c0392b"}}>*</span><textarea required rows={3} value={quickPurchase.address} onChange={event => setQuickPurchase(v => ({ ...v, address: event.target.value }))} placeholder="Rua, número, bairro, cidade e UF" /></label><small className="quick-purchase-note">Não precisa informar e-mail, CPF ou preencher o checkout completo.</small><button className="quick-purchase-submit" disabled={quickPurchaseBusy || !storeWhatsApp}><MessageCircle size={16}/>{quickPurchaseBusy ? "Preparando mensagem..." : "Continuar pelo WhatsApp"}</button></form></div></div>}
   </div>;
 }
 
