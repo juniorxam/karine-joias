@@ -816,7 +816,7 @@ export default function Storefront() {
     localStorage.setItem("kj-last-order-number", data.order_number);
     if (data.tracking_token) localStorage.setItem("kj-last-order-token", data.tracking_token);
     setRedirectingToPayment(true);
-    const payment = await customerSupabase.functions.invoke("create-infinitepay-payment", { body: { order_number: data.order_number, email: customer.email } });
+    const payment = await customerSupabase.functions.invoke("create-infinitepay-payment", { body: { order_number: data.order_number, email: customer.email, token: data.tracking_token || idempotencyKey } });
     if (payment.data?.url) {
       const removed = await removePurchased(cart);
       if (!removed) toast.error("Pedido criado. A lista do carrinho poderá levar um instante para atualizar.");
@@ -911,16 +911,20 @@ export default function Storefront() {
       if (error || !data?.order) return toast.error("Não foi possível consultar o pedido", { description: error?.message || data?.error || "Tente novamente." });
       setOrder({ ...order, ...data.order, shipment: data.shipment || null, items: data.items || [], reviews: data.reviews || [] });
     }} onPay={async () => {
-      if (!supabase || !order.order_number) return;
+      if (!customerSupabase || !order.order_number || paymentLoading) return;
       setPaymentLoading(true);
-      const email = localStorage.getItem("kj-last-order-email") || "";
-      if (!email) {
-        toast.error("Não encontramos o e-mail deste pedido", { description: "Volte ao checkout e tente novamente." });
+      const matchesStoredOrder = localStorage.getItem("kj-last-order-number") === order.order_number;
+      const token = matchesStoredOrder ? localStorage.getItem("kj-last-order-token") || "" : "";
+      // Keep email in the payload during the rollout for compatibility with the
+      // previous Edge Function. The new endpoint does not use it to authorize.
+      const email = (matchesStoredOrder ? localStorage.getItem("kj-last-order-email") : "") || customerUser?.email || "";
+      if (!token && !customerUser) {
+        toast.error("Não encontramos o token deste pedido", { description: "Abra o pedido no aparelho em que comprou ou entre em Minha Conta." });
         setPaymentLoading(false);
         return;
       }
       setRedirectingToPayment(true);
-      const payment = await supabase.functions.invoke("create-infinitepay-payment", { body: { order_number: order.order_number, email } });
+      const payment = await customerSupabase.functions.invoke("create-infinitepay-payment", { body: { order_number: order.order_number, email, token } });
       setPaymentLoading(false);
       if (payment.data?.url) window.location.href = payment.data.url;
       else {
