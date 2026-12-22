@@ -5,7 +5,7 @@
   "license": "MIT",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
-    "build": "vite build",
+    "build": "vite build && node scripts/write-catalog-thumbs.mjs",
     "start": "vite preview --host 0.0.0.0",
     "check": "tsc --noEmit",
     "test": "vitest run",
