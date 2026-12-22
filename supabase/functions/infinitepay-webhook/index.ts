@@ -1,3 +1,4 @@
+const notifyOrder=async(orderId:string,eventType:string)=>{try{const key=(JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS")||"{}")).default||Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");const url=Deno.env.get("SUPABASE_URL");if(!key||!url)return;const response=await fetch(url+"/functions/v1/notify-order-email",{method:"POST",headers:{"Content-Type":"application/json","x-internal-service-key":key},body:JSON.stringify({order_id:orderId,event_type:eventType}),signal:AbortSignal.timeout(8000)});if(!response.ok)console.error("Notification error",response.status);}catch(error){console.error("Notification unavailable",error);}};
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const json = (body: unknown, status = 200) =>
@@ -82,6 +83,7 @@ Deno.serve(async (req) => {
       if (reviewError) return json({ error: "Falha ao registrar pagamento para revisão" }, 500);
       return json({ success: true, paid: false, requires_review: true });
     }
+    await notifyOrder(String(order.id),"paid");
     return json({ success: true, paid: true });
   } catch (error) {
     console.error("InfinitePay webhook error", error);

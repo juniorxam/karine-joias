@@ -1,3 +1,4 @@
+const notifyOrder=async(orderId:string,eventType:string)=>{try{const key=(JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS")||"{}")).default||Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");const url=Deno.env.get("SUPABASE_URL");if(!key||!url)return;const response=await fetch(url+"/functions/v1/notify-order-email",{method:"POST",headers:{"Content-Type":"application/json","x-internal-service-key":key},body:JSON.stringify({order_id:orderId,event_type:eventType}),signal:AbortSignal.timeout(8000)});if(!response.ok)console.error("Notification error",response.status);}catch(error){console.error("Notification unavailable",error);}};
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -319,6 +320,7 @@ Deno.serve(async (req) => {
       tracking_token: idempotencyKey,
     };
 
+    await notifyOrder(String(order.id),"created");
     return new Response(JSON.stringify(publicOrder), {
       headers: { ...cors, "Content-Type": "application/json" },
     });
