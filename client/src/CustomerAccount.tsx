@@ -40,6 +40,7 @@ const orderSteps=["PENDING_PAYMENT","PAID","PROCESSING","READY_TO_SHIP","SHIPPED
 export default function CustomerAccount({onBack,returnToCheckout=false}:{onBack:()=>void;returnToCheckout?:boolean}){
   const [session,setSession]=useState<any>(null);
   const [loading,setLoading]=useState(true);
+  const [registeredViolettaUser,setRegisteredViolettaUser]=useState<string|null>(null);
   const [mode,setMode]=useState<"login"|"signup"|"reset"|"new-password">("login");
   const [email,setEmail]=useState("");
   const [password,setPassword]=useState("");
@@ -176,11 +177,34 @@ export default function CustomerAccount({onBack,returnToCheckout=false}:{onBack:
     return()=>{mounted=false;subscription.unsubscribe();};
   },[]);
 
+  // Explicit Violetta enrollment. The database derives identity from the verified session.
+  useEffect(()=>{
+    const userId=session?.user?.id;
+    if(!customerSupabase||!userId||mode==="new-password"){
+      setRegisteredViolettaUser(null); return;
+    }
+    let cancelled=false;
+    let retryTimer:number|undefined;
+    let attempts=0;
+    const register=async()=>{
+      try {
+        attempts++;
+        const {data,error}=await customerSupabase!.rpc("register_violetta_customer");
+        if(cancelled)return;
+        if(!error){setRegisteredViolettaUser(data===true?userId:null); return;}
+        if(error.code==="42501")return;
+      } catch { if(cancelled)return; }
+      if(!cancelled&&attempts<3)retryTimer=window.setTimeout(()=>void register(),1000*attempts);
+    };
+    void register();
+    return()=>{cancelled=true;if(retryTimer!==undefined)window.clearTimeout(retryTimer);};
+  },[session?.user?.id,session?.user?.email_confirmed_at,mode]);
+
   useEffect(()=>{
     const user=session?.user;
-    if(!customerSupabase||!user?.id||!user.user_metadata?.welcome_email_pending||user.user_metadata?.welcome_email_sent)return;
+    if(!customerSupabase||!user?.id||registeredViolettaUser!==user.id||!user.user_metadata?.welcome_email_pending||user.user_metadata?.welcome_email_sent)return;
     void sendWelcomeEmail(user,String(user.user_metadata?.full_name||user.email?.split("@")[0]||"cliente"));
-  },[session?.user?.id,session?.user?.user_metadata?.welcome_email_pending,session?.user?.user_metadata?.welcome_email_sent]);
+  },[session?.user?.id,registeredViolettaUser,session?.user?.user_metadata?.welcome_email_pending,session?.user?.user_metadata?.welcome_email_sent]);
 
   useEffect(()=>{
     if(!session?.user?.id||!customerSupabase){setOrders([]);return;}
