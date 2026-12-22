@@ -1,0 +1,5 @@
+import {describe,expect,it} from "vitest";
+import {renderProduct} from "../../api/product";
+const shell='<!doctype html><html><head><title>Antigo</title><meta name="description" content="Antiga"></head><body><div id="root"></div><script src="/assets/index-hash.js"></script></body></html>';
+const product={product_id:2,slug:"argola",name:"Argola <50>",material:"Prata 925",category:"Joias",description:"Detalhe </script><script>alert(1)</script>",price:99,stock:2,image_url:"https://cdn.example/argola.jpg",image_urls:[]};
+describe("product HTML",()=>{it("exposes unique canonical, metadata, fallback and hashed assets",()=>{const body=renderProduct(shell,product);expect(body).toContain('href="https://violetta.com.br/loja/produto/argola"');expect(body).toContain('property="og:image" content="https://cdn.example/argola.jpg"');expect(body).toContain('<h1>Argola &lt;50&gt;</h1>');expect(body).toContain('/assets/index-hash.js');expect(body).not.toContain('Detalhe </script><script>alert');});it("rejects invalid prices",()=>expect(()=>renderProduct(shell,{...product,price:NaN})).toThrow());});
