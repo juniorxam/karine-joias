@@ -486,3 +486,154 @@
 /* Preserve card artwork proportions when rendering deferred image elements. */
 .store-product-art { text-decoration: none; }
 img.product-image-layer { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center; }
+
+
+/* Product cards: synchronize every content track per visual row, without truncating text. */
+.storefront :is(.store-product-grid,.featured-grid,.product-related-grid) {
+  align-items: stretch;
+}
+.storefront :is(.store-product-grid,.featured-grid,.product-related-grid) > .store-product-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  transform: none;
+}
+.storefront :is(.store-product-grid,.featured-grid,.product-related-grid) > .store-product-card:hover {
+  transform: none;
+}
+.storefront .store-product-card .store-product-art {
+  flex: none;
+  transform: none;
+}
+.storefront .store-product-card .store-product-info {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+.storefront .store-product-card .product-material {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+.storefront .store-product-card .store-product-info h3 {
+  overflow-wrap: anywhere;
+}
+.storefront .store-product-card .store-product-bottom {
+  margin-top: auto;
+  flex: 1 1 auto;
+  justify-content: flex-end;
+}
+.storefront .store-product-card .product-price-stack {
+  flex: 1 1 auto;
+  min-width: 0;
+  justify-content: flex-end;
+}
+.storefront .store-product-card .product-price-stack strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.storefront .store-product-card .product-installments {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  .storefront .store-product-card .store-product-art {
+    width: 100%;
+    height: auto !important;
+    aspect-ratio: 1 / 1;
+  }
+  /* Older browsers: reserve space for common three-line material labels. */
+  .storefront .store-product-card .product-material { min-height: 4.35em; }
+  .storefront .store-product-card .store-product-info h3 { margin-bottom: 12px; }
+}
+@media (hover: none), (pointer: coarse) {
+  .storefront .store-product-card .store-product-art,
+  .storefront .store-product-card .product-image-layer { transform: none !important; }
+}
+/* Each row shares its tallest image/text/price track. Optional promo tracks
+   collapse to zero when none of the adjacent products has a promotion. */
+@supports (grid-template-rows: subgrid) {
+  .storefront :is(.store-product-grid,.featured-grid,.product-related-grid) {
+    row-gap: 0;
+    grid-auto-rows: auto;
+    align-content: start;
+  }
+  .storefront :is(.store-product-grid,.featured-grid,.product-related-grid) > .store-product-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: subgrid;
+    grid-row: span 9;
+    row-gap: 0;
+    margin-bottom: clamp(12px, 1.7vw, 24px);
+    min-width: 0;
+  }
+  .storefront :is(.store-product-grid,.featured-grid,.product-related-grid) > .store-product-card > .store-product-art {
+    grid-row: 1;
+    align-self: start;
+  }
+  .storefront :is(.store-product-grid,.featured-grid,.product-related-grid) > .store-product-card > .store-product-info {
+    display: grid;
+    grid-row: 2 / span 8;
+    align-self: stretch;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: subgrid;
+    row-gap: 0;
+    align-items: start;
+  }
+  .storefront .store-product-card .store-product-info > .product-material {
+    grid-row: 1;
+    min-height: 0;
+    margin: 0 0 8px;
+  }
+  .storefront .store-product-card .store-product-info > h3 {
+    grid-row: 2;
+    min-height: 0;
+    margin: 0 0 12px;
+  }
+  .storefront .store-product-card .store-product-bottom {
+    display: grid;
+    grid-row: 3 / span 6;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: subgrid;
+    row-gap: 0;
+    align-items: start;
+    align-self: stretch;
+    margin: 0;
+    padding-top: 12px;
+  }
+  .storefront .store-product-card .product-price-stack {
+    display: grid;
+    grid-row: 1 / span 5;
+    align-self: stretch;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: subgrid;
+    row-gap: 0;
+    align-items: start;
+    justify-items: start;
+  }
+  .storefront .store-product-card .product-price-stack > .product-compare-price {
+    grid-row: 1;
+    margin: 0 0 4px;
+  }
+  .storefront .store-product-card .product-price-stack > strong {
+    grid-row: 2;
+    margin: 0 0 5px;
+  }
+  .storefront .store-product-card .product-price-stack > strong + .product-installments {
+    grid-row: 3;
+    margin: 0 0 5px;
+  }
+  .storefront .store-product-card .product-price-stack > .product-installments + .product-installments {
+    grid-row: 4;
+    margin: 0;
+  }
+  .storefront .store-product-card .product-price-stack > .product-discount {
+    grid-row: 5;
+    margin: 5px 0 0;
+  }
+  .storefront .store-product-card .store-product-bottom > .product-actions {
+    grid-row: 6;
+    align-self: end;
+    margin: 12px 0 0;
+  }
+}
