@@ -20,8 +20,10 @@ Deno.serve(async (req) => {
     if (!serviceKey || !supabaseUrl || !handle) return json({ error: "Webhook não configurado" }, 503);
     const admin = createClient(supabaseUrl, serviceKey);
 
+    const { data: store, error: storeError } = await admin.from("storefront_settings").select("owner_id").eq("store_slug","violetta").maybeSingle();
+    if (storeError || !store?.owner_id) return json({ error: "Loja temporariamente indisponível" },503);
     const { data: order, error: orderError } = await admin.from("orders")
-      .select("id,order_number,total_amount,payment_status,payment_provider,payment_provider_id").eq("order_number", orderNumber).maybeSingle();
+      .select("id,order_number,total_amount,payment_status,payment_provider,payment_provider_id").eq("order_number", orderNumber).eq("owner_id",store.owner_id).maybeSingle();
     if (orderError) {
       console.error("Falha ao consultar pedido InfinitePay", orderError);
       return json({ error: "Falha ao consultar pedido" }, 500);

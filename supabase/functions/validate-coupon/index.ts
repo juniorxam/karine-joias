@@ -21,18 +21,23 @@ Deno.serve(async (req) => {
     if (!url || !key) throw new Error("Servidor não configurado");
     const db = createClient(url, key);
 
-    const ids = items.map((item: any) => Number(item.product_id));
     const quantities = new Map<number, number>();
     for (const item of items) {
       const id = Number(item.product_id);
       const qty = Number(item.quantity);
-      if (!Number.isInteger(id) || !Number.isInteger(qty) || qty < 1 || qty > 20) throw new Error("Carrinho inválido");
+      if (!Number.isSafeInteger(id) || id < 1 || quantities.has(id) || !Number.isInteger(qty) || qty < 1 || qty > 20) throw new Error("Carrinho inválido");
       quantities.set(id, (quantities.get(id) || 0) + qty);
     }
 
+    const { data: store, error: storeError } = await db.from("storefront_settings").select("owner_id").eq("store_slug","violetta").maybeSingle();
+    if (storeError || !store?.owner_id) throw new Error("Loja temporariamente indisponível");
+    const ownerId = store.owner_id;
+    const { data: published, error: publishedError } = await db.from("public_products").select("product_id").eq("store_slug","violetta").eq("owner_id",ownerId).eq("is_published",true).in("product_id",Array.from(quantities.keys()));
+    if (publishedError || !published || published.length !== quantities.size) throw new Error("Produto indisponível");
     const { data: products, error: productError } = await db
       .from("products")
       .select("id,price,active,owner_id")
+      .eq("owner_id",ownerId)
       .in("id", Array.from(quantities.keys()));
     if (productError) throw productError;
     if (!products || products.length !== quantities.size || products.some((p: any) => p.active === false)) {
@@ -41,7 +46,6 @@ Deno.serve(async (req) => {
 
     const owners = [...new Set(products.map((p: any) => String(p.owner_id)))];
     if (owners.length !== 1) throw new Error("Carrinho inválido");
-    const ownerId = owners[0];
     const subtotal = products.reduce((sum: number, p: any) => sum + Number(p.price) * (quantities.get(Number(p.id)) || 0), 0);
 
     const { data, error } = await db.rpc("preview_store_coupon", {
