@@ -1115,7 +1115,7 @@ export default function Storefront() {
       </div>
       <div className="footer-bottom">
         <span>© {new Date().getFullYear()} Violetta Joias · Prata 925 e semijoias</span>
-        <a href="/privacidade.html" style={{color:"inherit",textDecoration:"underline"}}>Política de Privacidade</a>
+        <span className="footer-policy-links"><a href="/entregas.html" style={{color:"inherit",textDecoration:"underline"}}>Entregas e frete</a> · <a href="/privacidade.html" style={{color:"inherit",textDecoration:"underline"}}>Política de Privacidade</a></span>
         <span>Feito para brilhar.</span>
       </div>
     </footer>
