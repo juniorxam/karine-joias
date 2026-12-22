@@ -17,7 +17,7 @@ export default async function sitemap(req: { method?: string }, res: ResponseLik
     return res.status(405).end();
   }
 
-  const urls = new Set([ORIGIN + "/loja"]);
+  const urls = new Set([ORIGIN + "/loja", ORIGIN + "/entregas.html", ORIGIN + "/privacidade.html"]);
   try {
     const projectUrl = process.env.VITE_SUPABASE_URL?.trim();
     const publicKey = process.env.VITE_SUPABASE_ANON_KEY?.trim();
