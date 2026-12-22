@@ -31,5 +31,11 @@ jobs:
       - name: TypeScript
         run: pnpm run check
 
+      - name: Testes automatizados
+        run: pnpm run test
+
+      - name: Auditoria de dependências
+        run: pnpm run audit
+
       - name: Production build
         run: pnpm run build

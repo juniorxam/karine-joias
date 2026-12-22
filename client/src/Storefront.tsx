@@ -6,12 +6,7 @@ import { toast } from "sonner";
 import { ArrowRight, ArrowLeft, CalendarDays, Check, CreditCard, Gem, Heart, Instagram, Menu, Search, ShoppingBag, ShoppingCart, Sparkles, X, User, Truck, Tag, ShieldCheck, Star, MessageCircle } from "lucide-react";
 import { formatMoney, type CatalogProduct } from "./lib/catalog";
 type ShippingDistanceRule = { min_km:number; max_km:number|null; price:number };
-type AppliedCoupon = { type: string; value: number };
-function merchandiseDiscount(subtotal: number, coupon: AppliedCoupon | null) {
-  if (coupon?.type === "PERCENT") return Math.min(subtotal, Math.round(subtotal * coupon.value) / 100);
-  if (coupon?.type === "FIXED") return Math.min(subtotal, coupon.value);
-  return 0;
-}
+import { merchandiseDiscount, interestFreeLimit, type AppliedCoupon } from "./lib/commercialRules";
 type ProductReview = { id:string; product_id:number; rating:number; comment:string; display_name:string; created_at:string };
 type StorefrontSettings = { layout_config?:{theme?:string;primary?:string;background?:string;font?:string;decorations?:boolean;banner_mode?:"auto"|"fixed"|"hover";banner_interval_seconds?:number;fixed_banner_id?:string;banner_arrows?:boolean;banners?:Array<{id:string;url:string;mobile_url?:string;title?:string;enabled:boolean}>}; quick_categories?:string[]; home_section_order?:string[]; hero_title:string; hero_subtitle:string; hero_image_url?:string|null; hero_cta:string; featured_title:string; featured_enabled:boolean; latest_enabled:boolean; category_enabled:boolean; collection_enabled:boolean; collection_title:string; collection_subtitle:string; collection_image_url?:string|null; collection_cta:string; shipping_palmas_enabled:boolean; shipping_palmas_min_subtotal:number; shipping_palmas_free_above:number; shipping_palmas_pickup_enabled:boolean; shipping_origin_postal_code:string; shipping_origin_draft_street?:string; shipping_origin_draft_number?:string; shipping_origin_draft_neighborhood?:string; shipping_origin_draft_city?:string; shipping_origin_draft_state?:string; shipping_palmas_distance_rules:ShippingDistanceRule[]; top_banner_enabled:boolean; top_banner_text:string; top_banner_message:string; top_banner_cta:string; top_banner_cta_url:string };
 import { loadPublicCatalog } from "./lib/publicCatalog";
@@ -22,7 +17,6 @@ import CartGiftProgress, { type GiftMission } from "./CartGiftProgress";
 import { useReservationCountdown } from "./lib/reservation";
 import { DELIVERY_POLICY_TEXT, deliveryMessage } from "./lib/deliveryEstimate";
 
-const interestFreeLimit = (amount: number) => Math.round(Number(amount) * 100) < 15000 ? 2 : 3;
 const categories = ["Joias", "Semi-joias", "Acessórios"];
 const productTypeDefinitions = [
   { key: "anel", label: "Anéis", terms: ["anel"] },
