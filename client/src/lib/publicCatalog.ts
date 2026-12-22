@@ -49,31 +49,52 @@ const publicClient = isSupabaseConfigured ? createClient(
     { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } },
   ) : null;
 
-export async function loadPublicCatalog(): Promise<CatalogProduct[]> {
+let pendingCatalogLoad: Promise<CatalogProduct[]> | null = null;
+
+// A cart timer, a focus event and the checkout can request the same catalog simultaneously.
+// Deduplicate only while the request is running. Never cache stock after it completes.
+export function loadPublicCatalog(): Promise<CatalogProduct[]> {
+  if (pendingCatalogLoad) return pendingCatalogLoad;
+  const request = fetchPublicCatalog();
+  pendingCatalogLoad = request;
+  void request.then(() => { if (pendingCatalogLoad === request) pendingCatalogLoad = null; }, () => { if (pendingCatalogLoad === request) pendingCatalogLoad = null; });
+  return request;
+}
+
+async function fetchPublicCatalog(): Promise<CatalogProduct[]> {
   if (!publicClient) {
     try {
       const local = JSON.parse(localStorage.getItem("kj-public-products") || "[]") as CatalogProduct[];
-      const published = local.filter((item: any) => item.isPublished);
+      const published = Array.isArray(local) ? local.filter(item => item?.isPublished) : [];
       return published;
     } catch {
       return [];
     }
   }
 
-  const { data, error } = await publicClient
-    .from("public_products")
-    .select("id,owner_id,product_id,name,category,material,product_type,finish_color,style,occasions,size,tags,price,pix_price,compare_at_price,discount_percent,installment_count,image_url,image_urls,featured,is_published,slug,description,stock,is_new,is_best_seller,sort_order,sold_quantity")
-    .eq("store_slug", "violetta")
-    .eq("is_published", true)
-    .order("featured", { ascending: false })
-    .order("sort_order", { ascending: true })
-    .order("created_at", { ascending: false });
+  // PostgREST can cap responses at 1000 rows. Fetch bounded pages with a stable
+  // tiebreaker so a growing catalog does not silently hide products.
+  const rows: PublicRow[] = [];
+  const pageSize = 200;
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await publicClient
+      .from("public_products")
+      .select("id,owner_id,product_id,name,category,material,product_type,finish_color,style,occasions,size,tags,price,pix_price,compare_at_price,discount_percent,installment_count,image_url,image_urls,featured,is_published,slug,description,stock,is_new,is_best_seller,sort_order,sold_quantity")
+      .eq("store_slug", "violetta")
+      .eq("is_published", true)
+      .order("featured", { ascending: false })
+      .order("sort_order", { ascending: true })
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: true })
+      .range(offset, offset + pageSize - 1);
 
-  if (error) {
-    throw error;
+    if (error) throw error;
+    const page = (data ?? []) as PublicRow[];
+    rows.push(...page);
+    if (page.length < pageSize) break;
   }
-  if (!data?.length) return [];
-  return (data as PublicRow[]).map((row) => ({
+  const uniqueRows = Array.from(new Map(rows.map(row => [row.id, row])).values());
+  return uniqueRows.map((row) => ({
     id: row.product_id ?? row.id,
     ownerId: row.owner_id,
     name: row.name,
