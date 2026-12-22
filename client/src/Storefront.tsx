@@ -13,6 +13,8 @@ import { loadPublicCatalog } from "./lib/publicCatalog";
 import { supabase, customerSupabase } from "./lib/supabase";
 import { recordViolettaPageView } from "./lib/visitorAnalytics";
 import CustomerAccount from "./CustomerAccount";
+import ProductShippingEstimate from "./ProductShippingEstimate";
+import { catalogThumbnail } from "./lib/catalogThumbnail";
 import CartGiftProgress, { type GiftMission } from "./CartGiftProgress";
 import { useReservationCountdown } from "./lib/reservation";
 import { DELIVERY_POLICY_TEXT, deliveryMessage } from "./lib/deliveryEstimate";
@@ -861,7 +863,7 @@ export default function Storefront() {
     return <CustomerAccount returnToCheckout={returnToCheckoutRef.current} onBack={() => {
       if (returnToCheckoutRef.current) {
         returnToCheckoutRef.current = false;
-        window.history.pushState({}, "", "/checkout");
+        window.history.pushState({}, "", "/loja/checkout");
         setView("checkout");
         window.scrollTo({ top: 0, behavior: "smooth" });
       } else backToStore();
@@ -882,7 +884,7 @@ export default function Storefront() {
       </main>
     </div>;
     if (!selectedProduct) return <div className="storefront success-page"><main className="success-card"><p className="store-kicker">PEÇA NÃO ENCONTRADA</p><h1>Essa peça não está disponível.</h1><button className="store-primary-cta" onClick={backToStore}>Voltar para a loja <ArrowRight size={16}/></button></main></div>;
-    return <ProductDetail key={String(selectedProduct.id)} product={selectedProduct} relatedProducts={[...products.filter(product => String(product.id) !== String(selectedProduct.id) && product.category === selectedProduct.category), ...products.filter(product => String(product.id) !== String(selectedProduct.id) && product.category !== selectedProduct.category)].slice(0, 4)} onBack={backToStore} onAdd={(quantity) => addToCartQuantity(selectedProduct, quantity)} onBuyNow={(quantity) => buyNowQuantity(selectedProduct, quantity)} onCheckout={goCheckout} onCart={openCart} onAsk={askAbout} onRelatedOpen={openProduct} onRelatedAdd={addToCart} onRelatedBuyNow={buyNow} onRelatedAsk={askAbout} cartCount={cartCount} cartDrawer={cartDrawer} />;
+    return <ProductDetail key={String(selectedProduct.id)} product={selectedProduct} relatedProducts={[...products.filter(product => String(product.id) !== String(selectedProduct.id) && product.category === selectedProduct.category), ...products.filter(product => String(product.id) !== String(selectedProduct.id) && product.category !== selectedProduct.category)].slice(0, 4)} onBack={backToStore} onAdd={(quantity) => addToCartQuantity(selectedProduct, quantity)} onBuyNow={(quantity) => buyNowQuantity(selectedProduct, quantity)} onCheckout={goCheckout} onCart={openCart} onAsk={askAbout} onRelatedOpen={openProduct} onRelatedAdd={addToCart} onRelatedBuyNow={buyNow} onRelatedAsk={askAbout} cartCount={cartCount} cartDrawer={cartDrawer} shippingSettings={storefrontSettings} />;
   }
 
   if (view === "checkout" && !cart.length) {
@@ -1128,6 +1130,7 @@ export function ProductCard({ product, onAdd, onBuyNow, onAsk, onOpen, featured 
   const pixDisplayPrice = Number(product.pixPrice || (Number(product.price) * 0.95));
   const installmentNote = `Até ${maxNoInterestInstallments}x sem juros`;
   const primaryImage = product.imageUrls?.[0] || product.imageUrl;
+  const thumbnail = catalogThumbnail(primaryImage);
   const secondaryImage = product.imageUrls?.[1];
   const requestSecondaryImage = () => {
     if (secondaryImage && requestedSecondaryImage !== secondaryImage) setRequestedSecondaryImage(secondaryImage);
@@ -1140,7 +1143,7 @@ export function ProductCard({ product, onAdd, onBuyNow, onAsk, onOpen, featured 
       event.preventDefault();
       onOpen(product);
     }} onMouseEnter={() => { setHovered(true); requestSecondaryImage(); }} onMouseLeave={() => setHovered(false)} onFocus={() => { setFocused(true); requestSecondaryImage(); }} onBlur={() => setFocused(false)} aria-label={`Ver ${product.name}`}>
-      {primaryImage && <img className="product-image-layer product-image-primary" src={primaryImage} alt={product.name} loading="lazy" decoding="async" />}
+      {primaryImage && <img className="product-image-layer product-image-primary" src={thumbnail || primaryImage} srcSet={thumbnail ? thumbnail + " 1x, " + primaryImage + " 2x" : undefined} alt={product.name} loading="lazy" decoding="async" onError={e=>{if(thumbnail&&e.currentTarget.getAttribute("src")===thumbnail){e.currentTarget.removeAttribute("srcset");e.currentTarget.src=primaryImage;}}} />}
       {secondaryImage && requestedSecondaryImage === secondaryImage && <img key={secondaryImage} className={`product-image-layer product-image-secondary${(hovered || focused) && loadedSecondaryImage === secondaryImage ? " is-visible" : ""}`} src={secondaryImage} alt="" decoding="async" onLoad={() => setLoadedSecondaryImage(secondaryImage)} />}
       {!primaryImage && <div className="product-art-glow"><Gem size={featured ? 39 : 31} strokeWidth={1.1} /></div>}
       {badges.length > 0 && <span className="product-badge">{badges[0]}</span>}
@@ -1168,9 +1171,9 @@ export function ProductCard({ product, onAdd, onBuyNow, onAsk, onOpen, featured 
   </article>;
 }
 
-export function ProductDetail({ product, relatedProducts, onBack, onAdd, onBuyNow, onCheckout, onCart, onAsk, onRelatedOpen, onRelatedAdd, onRelatedBuyNow, onRelatedAsk, cartCount = 0, cartDrawer, preview = false }: { cartCount?: number; cartDrawer?: React.ReactNode; preview?: boolean; product: CatalogProduct; relatedProducts: CatalogProduct[]; onBack: () => void; onAdd: (quantity: number) => void; onBuyNow: (quantity: number) => void; onCheckout: () => void; onCart: () => void; onAsk: (product: CatalogProduct) => void; onRelatedOpen: (product: CatalogProduct) => void; onRelatedAdd: (product: CatalogProduct) => void; onRelatedBuyNow: (product: CatalogProduct) => void; onRelatedAsk: (product: CatalogProduct) => void }) {
+export function ProductDetail({ product, relatedProducts, onBack, onAdd, onBuyNow, onCheckout, onCart, onAsk, onRelatedOpen, onRelatedAdd, onRelatedBuyNow, onRelatedAsk, cartCount = 0, cartDrawer, preview = false, shippingSettings = null }: { cartCount?: number; cartDrawer?: React.ReactNode; preview?: boolean; shippingSettings?: StorefrontSettings | null; product: CatalogProduct; relatedProducts: CatalogProduct[]; onBack: () => void; onAdd: (quantity: number) => void; onBuyNow: (quantity: number) => void; onCheckout: () => void; onCart: () => void; onAsk: (product: CatalogProduct) => void; onRelatedOpen: (product: CatalogProduct) => void; onRelatedAdd: (product: CatalogProduct) => void; onRelatedBuyNow: (product: CatalogProduct) => void; onRelatedAsk: (product: CatalogProduct) => void }) {
   const available = Number(product.stock ?? 0) > 0;
-  const maxQuantity = Math.max(1, Number(product.stock ?? 0));
+  const maxQuantity = Math.max(1, Math.min(20, Number(product.stock ?? 0)));
   const gallery = Array.from(new Set([...(product.imageUrls || []), ...(product.imageUrl ? [product.imageUrl] : [])])).slice(0, 5);
   const [activeImage, setActiveImage] = useState(0);
    const [imageZoomed, setImageZoomed] = useState(false);
@@ -1205,6 +1208,7 @@ export function ProductDetail({ product, relatedProducts, onBack, onAdd, onBuyNo
             <button type="button" onClick={() => adjustQuantity(1)} disabled={!available || quantity >= maxQuantity} aria-label="Aumentar quantidade">+</button>
           </div>
         </div>
+        {!preview && available && <ProductShippingEstimate settings={shippingSettings} subtotal={Math.round(Number(product.price) * Math.min(quantity, maxQuantity) * 100) / 100} />}
         <div className="product-detail-actions"><div className="product-detail-buy-actions"><button className="product-detail-add" onClick={() => onAdd(quantity)} disabled={Number(product.stock ?? 0) <= 0}>{Number(product.stock ?? 0) > 0 ? "Adicionar ao carrinho" : "Produto esgotado"}</button><button className="product-detail-buy-now" onClick={() => onBuyNow(quantity)} disabled={Number(product.stock ?? 0) <= 0}>{Number(product.stock ?? 0) > 0 ? "Comprar agora" : "Indisponível"}</button></div><button className="product-detail-whatsapp" onClick={() => onAsk(product)} disabled={!storeWhatsApp}>Tenho interesse <ArrowRight size={15}/></button></div>
         <div className="product-detail-benefits"><span><ShieldCheck size={15}/> Compra segura</span><span><Truck size={15}/> Envio calculado no checkout</span></div><button className="store-primary-cta" onClick={onCart}>Ver carrinho <ArrowRight size={16}/></button>
         <p className="product-detail-note">Pagamento online processado pelo InfinitePay. Consulte as opções de entrega no checkout.</p>
