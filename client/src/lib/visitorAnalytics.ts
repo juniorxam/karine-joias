@@ -21,6 +21,7 @@ function getAnonymousVisitorId(): string | null {
 
 /** Registra uma visualização apenas no domínio oficial da loja. */
 export async function recordViolettaPageView(): Promise<void> {
+  const nav=navigator as Navigator&{globalPrivacyControl?:boolean};if(nav.globalPrivacyControl||nav.doNotTrack==="1"||nav.doNotTrack==="yes")return;
   if (!supabase || !["violetta.com.br", "www.violetta.com.br"].includes(window.location.hostname)) return;
   const visitorId = getAnonymousVisitorId();
   if (!visitorId) return;

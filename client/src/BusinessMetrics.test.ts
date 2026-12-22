@@ -1,0 +1,1 @@
+import {describe,it,expect} from "vitest";import {percentage} from "./BusinessMetrics";describe("métricas",()=>{it("calcula taxa e não inventa denominador",()=>{expect(percentage(2,8)).toBe("25%");expect(percentage(0,0)).toBe("—")});});
