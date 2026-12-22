@@ -633,7 +633,8 @@ img.product-image-layer { display: block; width: 100%; height: 100%; object-fit:
   }
   .storefront .store-product-card .store-product-bottom > .product-actions {
     grid-row: 6;
-    align-self: end;
+    align-self: stretch;
+    grid-template-rows: repeat(2, minmax(44px, 1fr));
     margin: 12px 0 0;
   }
 }
