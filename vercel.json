@@ -89,9 +89,22 @@
           "value": "noindex, nofollow"
         }
       ]
+    },
+    {
+      "source": "/assets/:path*",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
     }
   ],
   "rewrites": [
+    {
+      "source": "/loja/produto/:slug",
+      "destination": "/api/product?slug=:slug"
+    },
     {
       "source": "/sitemap.xml",
       "destination": "/api/sitemap"
@@ -116,5 +129,10 @@
       "source": "/gestao/:path*",
       "destination": "/index.html"
     }
-  ]
+  ],
+  "functions": {
+    "api/product.ts": {
+      "includeFiles": "dist/public/index.html"
+    }
+  }
 }

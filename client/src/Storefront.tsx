@@ -424,16 +424,17 @@ export default function Storefront() {
   }, []);
 
   useEffect(() => {
+    if (view === "product" && !catalogReady && !selectedProduct) return;
     const title = view === "checkout"
       ? "Finalizar pedido · Violetta"
       : view === "product" && selectedProduct
         ? selectedProduct.name + " · Violetta"
         : view === "success"
           ? "Acompanhamento do pedido · Violetta"
-          : "Violetta Joias e Semijoias · Escolha o detalhe que fica";
+          : "Violetta Joias e Semijoias | Prata 925 em Palmas";
     const description = view === "product" && selectedProduct
       ? selectedProduct.name + ", " + selectedProduct.material + ", na Violetta. Veja detalhes e compre online."
-      : "Joias e semi-joias escolhidas para acompanhar seus momentos mais bonitos. Compre online na Violetta.";
+      : "Compre joias em Prata 925, semijoias e acessórios da Violetta. Confira as condições de entrega em Palmas.";
     document.title = title;
     document.documentElement.lang = "pt-BR";
 
@@ -448,10 +449,12 @@ export default function Storefront() {
       tag.content = content;
     };
     upsertMeta("description", description);
-    upsertMeta("robots", view === "success" || view === "checkout" ? "noindex,nofollow" : "index,follow");
+    upsertMeta("robots", view === "success" || view === "checkout" || view === "account" || (view === "product" && catalogReady && !selectedProduct) ? "noindex,nofollow" : "index,follow");
     upsertMeta("og:title", title, true);
     upsertMeta("og:description", description, true);
-    upsertMeta("og:type", "website", true);
+    upsertMeta("og:type", view === "product" && selectedProduct ? "product" : "website", true);
+    const productPhoto = selectedProduct?.imageUrls?.[0] || selectedProduct?.imageUrl;
+    upsertMeta("og:image", view === "product" && productPhoto ? productPhoto : "https://violetta.com.br/logo-violetta.jpeg", true);
     upsertMeta("og:locale", "pt_BR", true);
 
     let canonical = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
@@ -460,7 +463,8 @@ export default function Storefront() {
       canonical.rel = "canonical";
       document.head.appendChild(canonical);
     }
-    canonical.href = window.location.href.split("?")[0].replace(/\/$/, "");
+    canonical.href = view === "product" && selectedProduct ? "https://violetta.com.br/loja/produto/" + encodeURIComponent(selectedProduct.slug || String(selectedProduct.id)) : view === "store" ? "https://violetta.com.br/loja" : "https://violetta.com.br" + window.location.pathname.replace(/\/$/, "");
+    upsertMeta("og:url", canonical.href, true);
 
     document.getElementById("violetta-store-schema")?.remove();
     if (view === "store" || view === "product") {
@@ -480,12 +484,12 @@ export default function Storefront() {
         "@context": "https://schema.org",
         "@type": "Store",
         name: "Violetta",
-        url: window.location.origin + "/loja",
+        url: "https://violetta.com.br/loja",
         description
       });
       document.head.appendChild(schema);
     }
-  }, [view, selectedProduct?.id]);
+  }, [view, selectedProduct?.id, selectedProduct?.slug, selectedProduct?.name, selectedProduct?.material, selectedProduct?.description, selectedProduct?.price, selectedProduct?.stock, selectedProduct?.imageUrl, catalogReady]);
 
   useEffect(() => {
     let active = true;
