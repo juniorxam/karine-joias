@@ -12,6 +12,7 @@ type StorefrontSettings = { layout_config?:{theme?:string;primary?:string;backgr
 import { loadPublicCatalog } from "./lib/publicCatalog";
 import { supabase, customerSupabase } from "./lib/supabase";
 import { recordViolettaPageView } from "./lib/visitorAnalytics";
+import {recordViolettaFunnel} from "./lib/funnelAnalytics";
 import CustomerAccount from "./CustomerAccount";
 import ProductShippingEstimate from "./ProductShippingEstimate";
 import { catalogThumbnail } from "./lib/catalogThumbnail";
@@ -361,6 +362,7 @@ export default function Storefront() {
     // Conta acessos à vitrine e aos produtos; não contabiliza páginas de conta ou checkout.
     if (view === "store" || view === "product") {
       void recordViolettaPageView();
+      void recordViolettaFunnel("visit");
     }
   }, [view]);
 
@@ -400,6 +402,8 @@ export default function Storefront() {
   const checkoutBlocked = !cartReady || !catalogReady || (cartHasStockIssue && !ownsCurrentReservation);
   const productSlug = decodeURIComponent(window.location.pathname.split("/produto/")[1] || "");
   const selectedProduct = view === "product" ? products.find(product => (product.slug || String(product.id)) === productSlug || String(product.id) === productSlug) : null;
+  useEffect(()=>{if(view==="product"&&selectedProduct)void recordViolettaFunnel("product",selectedProduct.id);},[view,selectedProduct?.id]);
+  useEffect(()=>{if((view==="store"||view==="product"||view==="checkout")&&cartReady&&cart.length>0){void recordViolettaFunnel("cart");if(view==="checkout")void recordViolettaFunnel("checkout");}},[view,cartReady,cart.length]);
 
   useEffect(() => {
     void refreshPublicCatalog();
@@ -812,6 +816,7 @@ export default function Storefront() {
     const deadline = Date.parse(data.created_at) + 7200000;
     checkoutReservation.current = { fingerprint: checkoutFingerprint, expiresAt: Number.isFinite(deadline) ? deadline : Date.now() + 7200000, account };
     setOrder(data);
+    void recordViolettaFunnel("order");
     localStorage.setItem("kj-last-order-email", customer.email.trim().toLowerCase());
     localStorage.setItem("kj-last-order-number", data.order_number);
     if (data.tracking_token) localStorage.setItem("kj-last-order-token", data.tracking_token);
