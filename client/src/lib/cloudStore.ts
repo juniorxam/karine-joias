@@ -1,4 +1,6 @@
-import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { toast } from "sonner";
+import { makeSyncPlan } from "./cloudStoreSync";
 import { isSupabaseConfigured, supabase } from "./supabase";
 
 const tableFields: Record<string, string[]> = {
@@ -51,6 +53,11 @@ export function useSyncedCollection<T extends Record<string, any>>(
   const [ready, setReady] = useState(!isSupabaseConfigured || !ownerId);
   const [serverLoadSucceeded, setServerLoadSucceeded] = useState(!isSupabaseConfigured || !ownerId);
   const [baseline, setBaseline] = useState<T[] | null>(null);
+  const scopeRef=useRef<{table:string;ownerId?:string}|null>(null);
+  const inFlightRef=useRef<object|null>(null);
+  const loadedScopeRef=useRef<object|null>(null);
+  const [syncCycle,setSyncCycle]=useState(0);
+  const [halted,setHalted]=useState(false);
 
   useEffect(() => {
     if (!isSupabaseConfigured) localStorage.setItem(localKey, JSON.stringify(value));
@@ -58,6 +65,7 @@ export function useSyncedCollection<T extends Record<string, any>>(
 
   useEffect(() => {
     let cancelled = false;
+    const scope={table,ownerId};scopeRef.current=scope;loadedScopeRef.current=null;setHalted(false);
     const client = supabase;
     if (!client) {
       setServerLoadSucceeded(true);
@@ -76,57 +84,37 @@ export function useSyncedCollection<T extends Record<string, any>>(
       if (error) throw error;
       if (cancelled) return;
       const loaded = (data || []).map((row) => fromDb(table, row)) as T[];
+      loadedScopeRef.current=scope;
       setValue(loaded);
       setBaseline(loaded);
       setServerLoadSucceeded(true);
       setReady(true);
     })().catch((error) => {
       console.error(`Falha ao carregar ${table} no Supabase`, error);
-      if (!cancelled) setReady(true);
+      if(!cancelled){setHalted(true);setReady(true);toast.error("Não foi possível carregar os dados da gestão",{description:"Recarregue a página antes de editar."});}
     });
-    return () => { cancelled = true; };
+    return()=>{cancelled=true;if(scopeRef.current===scope)scopeRef.current=null;};
   }, [table, ownerId]);
 
-  useEffect(() => {
-    const client = supabase;
-    if (!client || !ownerId || !ready || !serverLoadSucceeded || !baseline) return;
-    const oldById = new Map(baseline.map((item) => [String(item.id), item]));
-    const newById = new Map(value.map((item) => [String(item.id), item]));
-    const changed = value.filter((item) => JSON.stringify(item) !== JSON.stringify(oldById.get(String(item.id))));
-    const deleted = baseline.filter((item) => !newById.has(String(item.id)));
-    if (!changed.length && !deleted.length) return;
-    let cancelled = false;
-    const sync = async () => {
-      const { data: current, error: readError } = await client.from(table).select("*").eq("owner_id", ownerId);
-      if (readError) throw readError;
-      const serverById = new Map((current || []).map((row) => [String(row.id), fromDb(table, row)]));
-      const conflicts = [...changed, ...deleted].filter((item) => {
-        const id = String(item.id);
-        const previous = oldById.get(id);
-        const server = serverById.get(id);
-        const desired = newById.get(id);
-        // A server-side RPC may already have committed the desired value.
-        if (desired && JSON.stringify(server) === JSON.stringify(desired)) return false;
-        return previous ? JSON.stringify(previous) !== JSON.stringify(server) : server !== undefined;
-      });
-      if (conflicts.length) throw new Error(`Conflito de sincronização em ${table}. Atualize a página antes de continuar.`);
-      for (const item of deleted) {
-        if (!serverById.has(String(item.id))) continue;
-        const { error } = await client.from(table).delete().eq("owner_id", ownerId).eq("id", item.id);
-        if (error) throw error;
-      }
-      const pending = changed.filter((item) => JSON.stringify(serverById.get(String(item.id))) !== JSON.stringify(item));
-      if (pending.length) {
-        const { error } = await client.from(table).upsert(pending.map((item) => toDb(table, item, ownerId)), { onConflict: "id" });
-        if (error) throw error;
-      }
-      if (!cancelled) setBaseline(value);
-    };
-    void sync().catch((error) => console.error(`Falha ao sincronizar ${table}`, error));
-    return () => { cancelled = true; };
-  }, [table, ownerId, ready, serverLoadSucceeded, value, baseline]);
+  useEffect(()=>{
+ const client=supabase,scope=scopeRef.current;
+ if(!client||!ownerId||!ready||!serverLoadSucceeded||!baseline||halted||!scope||scope.table!==table||scope.ownerId!==ownerId||loadedScopeRef.current!==scope||inFlightRef.current===scope)return;
+ const changes=makeSyncPlan(baseline,value);if(!changes.changed.length&&!changes.deleted.length)return;
+ inFlightRef.current=scope;
+ const conflictError=()=>new Error("Os dados foram alterados em outra sessão. Atualize a página antes de continuar.");
+ const assertCurrentScope=()=>{if(scopeRef.current!==scope)throw new Error("Sessão alterada.");};
+ const sync=async()=>{
+   const {data:current,error:readError}=await client.from(table).select("*").eq("owner_id",ownerId);if(readError)throw readError;assertCurrentScope();
+   const serverRows=new Map((current||[]).map(row=>[String(row.id),row]));const serverValues=(current||[]).map(row=>fromDb(table,row));const plan=makeSyncPlan(baseline,value,serverValues);if(plan.conflicts.length)throw conflictError();
+   let writes=0;
+   for(const item of plan.deleted){assertCurrentScope();const row=serverRows.get(String(item.id));if(!row)continue;if(typeof row.updated_at!=="string")throw conflictError();const {error,data}=await client.from(table).delete().eq("owner_id",ownerId).eq("id",item.id).eq("updated_at",row.updated_at).select("id");if(error)throw error;if(data?.length!==1)throw conflictError();writes++;}
+   for(const item of plan.changed){assertCurrentScope();const row=serverRows.get(String(item.id)),desired=toDb(table,item,ownerId);if(!row){const {error}=await client.from(table).insert(desired);if(error)throw error;}else{if(typeof row.updated_at!=="string")throw conflictError();const {id:_id,owner_id:_owner,...fields}=desired;const {error,data}=await client.from(table).update(fields).eq("owner_id",ownerId).eq("id",item.id).eq("updated_at",row.updated_at).select("id");if(error)throw error;if(data?.length!==1)throw conflictError();}writes++;}
+   if(scopeRef.current===scope){setBaseline(value);if(writes)toast.success("Alterações da gestão confirmadas no banco");}
+ };
+ void sync().catch(error=>{console.error(`Falha ao sincronizar ${table}`,error);if(scopeRef.current===scope){setHalted(true);toast.error("Não foi possível confirmar todas as alterações",{description:"Parte da operação pode ter sido salva. Recarregue os dados antes de editar novamente.",duration:12000});}}).finally(()=>{if(inFlightRef.current===scope)inFlightRef.current=null;if(scopeRef.current===scope)setSyncCycle(c=>c+1);});
+},[table,ownerId,ready,serverLoadSucceeded,value,baseline,halted,syncCycle]);
 
-  return [value, setValue, ready];
+  const editValue:Dispatch<SetStateAction<T[]>>=useCallback(next=>{if(isSupabaseConfigured&&(!ready||!serverLoadSucceeded||halted||!scopeRef.current||scopeRef.current.ownerId!==ownerId||scopeRef.current.table!==table||loadedScopeRef.current!==scopeRef.current)){toast.error("Dados da gestão indisponíveis para edição",{description:"Recarregue a página para atualizar o estado do banco."});return;}setValue(next);},[ready,serverLoadSucceeded,halted,ownerId,table]);return [value,editValue,ready&&!halted];
 }
 
 export async function createManualSale(input: {
