@@ -5,7 +5,8 @@ import { deliveryMessage } from "./lib/deliveryEstimate";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, Check, Clock3, CreditCard, Gift, Eye, LogOut, Package, ShieldCheck, Truck, UserRound, X, Save, LockKeyhole } from "lucide-react";
 import { toast } from "sonner";
-import { customerSupabase } from "./lib/supabase";
+import { customerSupabase, PRODUCTION_SITE_URL } from "./lib/supabase";
+import "./customer-google.css";
 
 type AccountGiftMission = {id:string;gift_name:string;threshold_amount:number};
 type AccountGiftClaim = {id:string;mission_id:string;qualifying_order_id:string|null;status:string};
@@ -36,7 +37,7 @@ const isValidBirthday=(value:string)=>{
 const displayStatus=(status:string,order?:Order)=>status==="SHIPPED"&&order?.shipping_address?.city?.trim().toLowerCase()==="palmas"&&order?.shipping_address?.state?.trim().toUpperCase()==="TO"&&!String(order?.shipping_address?.shipping_option?.service||"").toLowerCase().includes("retirada")?"Saiu para entrega":statusLabels[status]||status;
 const orderSteps=["PENDING_PAYMENT","PAID","PROCESSING","READY_TO_SHIP","SHIPPED","DELIVERED"];
 
-export default function CustomerAccount({onBack}:{onBack:()=>void}){
+export default function CustomerAccount({onBack,returnToCheckout=false}:{onBack:()=>void;returnToCheckout?:boolean}){
   const [session,setSession]=useState<any>(null);
   const [loading,setLoading]=useState(true);
   const [mode,setMode]=useState<"login"|"signup"|"reset"|"new-password">("login");
@@ -44,6 +45,8 @@ export default function CustomerAccount({onBack}:{onBack:()=>void}){
   const [password,setPassword]=useState("");
   const [confirmPassword,setConfirmPassword]=useState("");
   const [busy,setBusy]=useState(false);
+  const [googleBusy,setGoogleBusy]=useState(false);
+  const googleRequest=useRef(false);
   const [orders,setOrders]=useState<Order[]>([]);
   const [giftMissions,setGiftMissions]=useState<AccountGiftMission[]>([]);
   const [giftClaims,setGiftClaims]=useState<AccountGiftClaim[]>([]);
@@ -245,8 +248,23 @@ export default function CustomerAccount({onBack}:{onBack:()=>void}){
   const giftProgressBase=Math.max(0,...paidOrders.map(order=>Math.max(0,Number(order.subtotal_amount||0)-Number(order.discount_amount||0))));
   const giftMissing=nextGift?Math.max(0,Number(nextGift.threshold_amount)-giftProgressBase):0;
 
+  const signInGoogle=async()=>{
+    if(!customerSupabase||busy||googleRequest.current)return;
+    googleRequest.current=true;
+    setGoogleBusy(true);
+    try{
+      try{if(returnToCheckout)sessionStorage.setItem("violetta-google-return-checkout","1");else sessionStorage.removeItem("violetta-google-return-checkout");}catch{}
+      const {error}=await customerSupabase.auth.signInWithOAuth({provider:"google",options:{redirectTo:PRODUCTION_SITE_URL+"/minha-conta",queryParams:{prompt:"select_account"}}});
+      if(error)throw error;
+    }catch{
+      try{sessionStorage.removeItem("violetta-google-return-checkout");}catch{}
+      toast.error("Não foi possível iniciar o login com Google.",{description:"Tente novamente ou entre com e-mail e senha."});
+      googleRequest.current=false;
+      setGoogleBusy(false);
+    }
+  };
   const submitAuth=async(e:React.FormEvent)=>{
-    e.preventDefault(); if(!customerSupabase)return;
+    e.preventDefault(); if(!customerSupabase||googleRequest.current)return;
     setBusy(true);
     try{
       if(mode==="reset"){
@@ -390,14 +408,25 @@ export default function CustomerAccount({onBack}:{onBack:()=>void}){
     finally{setProfileBusy(false);}
   };
 
+  const connectedGoogle=Array.isArray(session?.user?.app_metadata?.providers)&&session.user.app_metadata.providers.includes("google");
+  const needsGoogleProfile=connectedGoogle&&(!session?.user?.user_metadata?.phone||!session?.user?.user_metadata?.birthday||savedAddresses.length===0);
+
   if(loading)return <main className="customer-account-page"><section className="customer-card"><p>Carregando sua conta...</p></section></main>;
 
   if(!session || mode==="new-password")return <main className="customer-account-page"><section className="customer-card customer-auth-card">
-    <button className="customer-back" onClick={onBack}><ArrowLeft size={16}/> Voltar para a loja</button>
+    <button className="customer-back" onClick={onBack}><ArrowLeft size={16}/> {returnToCheckout?"Voltar à compra":"Voltar para a loja"}</button>
     <div className="customer-icon">{mode==="new-password"?<LockKeyhole size={25}/>:<UserRound size={25}/>}</div>
     <p className="store-kicker">MINHA CONTA</p>
     <h1>{mode==="login"?"Entrar na Violetta":mode==="signup"?"Criar minha conta":mode==="reset"?"Recuperar senha":"Criar nova senha"}</h1>
     <p>{mode==="login"?"Acompanhe seus pedidos, pagamentos e entregas em um só lugar.":mode==="signup"?"Crie sua conta para acompanhar automaticamente suas compras.":mode==="reset"?"Informe seu e-mail e enviaremos um link seguro.":"Defina uma nova senha para proteger sua conta."}</p>
+    {(mode==="login"||mode==="signup")&&<div className="customer-google-area">
+      <button type="button" className="customer-google-button" onClick={()=>void signInGoogle()} disabled={busy||googleBusy||!customerSupabase}>
+        <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true" focusable="false"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.2 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.25 5.47-4.77 7.16l7.72 5.99c4.51-4.16 7.09-10.28 7.09-17.62z"/><path fill="#FBBC05" d="M10.53 28.59a14.45 14.45 0 0 1 0-9.18l-7.98-6.19C.92 16.46 0 20.12 0 24s.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.91-5.83l-7.72-5.99c-2.15 1.45-4.92 2.31-8.19 2.31-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
+        <span>{googleBusy?"Conectando ao Google…":"Continuar com Google"}</span>
+      </button>
+      <small>Use a mesma conta Google do e-mail que você já cadastrou na Violetta. Se for seu primeiro acesso, sua conta será criada.</small>
+      <div className="customer-google-divider"><span>ou use seu e-mail</span></div>
+    </div>}
     <form onSubmit={submitAuth} className="customer-form">
       {mode==="signup"&&<><label>Nome completo<input type="text" autoComplete="name" required value={profileName} onChange={e=>setProfileName(e.target.value)} placeholder="Seu nome completo" /></label><label>WhatsApp<input type="tel" autoComplete="tel" required value={profilePhone} onChange={e=>setProfilePhone(e.target.value)} placeholder="(63) 99999-9999" /></label><label>Data de nascimento<input type="date" autoComplete="bday" required value={profileBirthday} onChange={e=>setProfileBirthday(e.target.value)} /></label>
       <p className="store-kicker" style={{gridColumn:"1 / -1",marginTop:8}}>ENDEREÇO PADRÃO DE ENTREGA</p>
@@ -412,7 +441,7 @@ export default function CustomerAccount({onBack}:{onBack:()=>void}){
       {mode!=="new-password"&&<label>E-mail<input type="email" autoComplete="email" required value={email} onChange={e=>setEmail(e.target.value)} /></label>}
       {mode!=="reset"&&<label>{mode==="new-password"?"Nova senha":"Senha"}<input type="password" autoComplete={mode==="new-password"?"new-password":"current-password"} minLength={6} required value={password} onChange={e=>setPassword(e.target.value)} /></label>}
       {mode==="new-password"&&<label>Confirmar nova senha<input type="password" autoComplete="new-password" minLength={6} required value={confirmPassword} onChange={e=>setConfirmPassword(e.target.value)} /></label>}
-      <button className="store-primary-cta" disabled={busy}>{busy?"Aguarde…":mode==="login"?"Entrar":mode==="signup"?"Criar conta":mode==="reset"?"Enviar link":"Salvar nova senha"}</button>
+      <button className="store-primary-cta" disabled={busy||googleBusy}>{busy?"Aguarde…":mode==="login"?"Entrar":mode==="signup"?"Criar conta":mode==="reset"?"Enviar link":"Salvar nova senha"}</button>
     </form>
     {mode==="login"&&loginConfirmationNeeded&&<div className="customer-security-badge" style={{marginTop:14}}>
       <X size={17}/>
@@ -431,8 +460,9 @@ export default function CustomerAccount({onBack}:{onBack:()=>void}){
   </section></main>;
 
   return <main className="customer-account-page"><section className="customer-card customer-account-shell">
-    <div className="customer-account-topbar"><button className="customer-back" onClick={onBack}><ArrowLeft size={16}/> Voltar à loja</button><button className="customer-logout" onClick={async()=>{await customerSupabase?.auth.signOut();setSelected(null);}}><LogOut size={16}/> Sair da conta</button></div>
+    <div className="customer-account-topbar"><button className="customer-back" onClick={onBack}><ArrowLeft size={16}/> {returnToCheckout?"Voltar à compra":"Voltar à loja"}</button><button className="customer-logout" onClick={async()=>{await customerSupabase?.auth.signOut();setSelected(null);}}><LogOut size={16}/> Sair da conta</button></div>
     <div className="customer-profile-hero"><div className="customer-avatar"><UserRound size={26}/></div><div className="customer-profile-copy"><p className="store-kicker">MINHA CONTA</p><h1>Olá, {profileName||session.user.email?.split("@")[0]||"cliente"} ✨</h1><span>{session.user.email}</span></div><div className="customer-trust"><ShieldCheck size={18}/><span>Conta protegida</span></div></div>
+    {!selected&&needsGoogleProfile&&<div className="customer-google-profile" role="status"><strong>Complete seu cadastro</strong><p>Adicione seu WhatsApp, CPF e data de nascimento em Meu perfil e cadastre seu endereço para agilizar suas compras.</p><div><button type="button" className="customer-text-button" onClick={()=>setActiveTab("profile")}>Completar perfil</button><button type="button" className="customer-text-button" onClick={()=>setActiveTab("addresses")}>Meus endereços</button></div></div>}
     {!selected&&<div className="customer-tabs">
       <button className={activeTab==="overview"?"active":""} onClick={()=>setActiveTab("overview")}>Visão geral</button>
       <button className={activeTab==="orders"?"active":""} onClick={()=>setActiveTab("orders")}>Meus pedidos <b>{orders.length}</b></button>
@@ -494,6 +524,6 @@ export default function CustomerAccount({onBack}:{onBack:()=>void}){
       <div className="customer-orders-toolbar"><input placeholder="Buscar por número do pedido..." value={search} onChange={e=>setSearch(e.target.value)}/><select value={orderFilter} onChange={e=>setOrderFilter(e.target.value)}><option value="ALL">Todos os status</option>{Object.entries(statusLabels).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></div>
       {!filteredOrders.length?<div className="customer-empty"><Package size={28}/><h3>Nenhum pedido encontrado.</h3><p>Tente alterar a busca ou o filtro.</p></div>:<div className="customer-orders-list">{filteredOrders.map(order=><button className="customer-order-row" key={order.id} onClick={()=>setSelected(order)}><span className="customer-order-icon"><Package size={19}/></span><span className="customer-order-main"><strong>{order.order_number}</strong><small>{new Date(order.created_at).toLocaleDateString("pt-BR")} · {displayStatus(order.status,order)}</small></span><strong>{money(order.total_amount)}</strong><span className="customer-order-arrow">›</span></button>)}</div>}
     </div>
-    :<div className="customer-profile-panel"><div className="customer-detail-panel"><p className="store-kicker">DADOS DA CONTA</p><h2>Meu perfil</h2><div className="customer-form"><label>Nome completo<input value={profileName} onChange={e=>setProfileName(e.target.value)} autoComplete="name"/></label><label>WhatsApp<input value={profilePhone} onChange={e=>setProfilePhone(e.target.value)} autoComplete="tel"/></label><label>Data de nascimento<input type="date" value={profileBirthday} onChange={e=>setProfileBirthday(e.target.value)} autoComplete="bday"/></label><label>E-mail<input value={session.user.email||""} readOnly/></label><label style={{display:"flex",flexDirection:"row",alignItems:"flex-start",gap:10,fontWeight:400,lineHeight:1.5}}><input type="checkbox" checked={marketingConsent} onChange={e=>setMarketingConsent(e.target.checked)} style={{width:18,height:18,marginTop:2,flexShrink:0}}/><span>Quero receber novidades, promoções e ofertas especiais da Violetta, incluindo uma surpresa no meu aniversário. Posso cancelar esse recebimento quando quiser.</span></label><button className="store-primary-cta" onClick={saveProfile} disabled={profileBusy}><Save size={16}/>{profileBusy?"Salvando…":"Salvar dados"}</button></div></div><div className="customer-detail-panel"><p className="store-kicker">BOAS-VINDAS VIOLETTA</p><h2>Meu cupom de primeira compra</h2><p>{welcomeMessage||"Estamos verificando seu benefício."}</p>{welcomeCoupon&&<div className="customer-security-badge"><Gift size={17}/><strong>{welcomeCoupon}</strong><button type="button" onClick={()=>{navigator.clipboard?.writeText(welcomeCoupon);toast.success("Código copiado");}}>Copiar cupom</button></div>}<button type="button" className="secondary" onClick={()=>setWelcomeRefresh(v=>v+1)}>Consultar meu cupom</button></div><CustomerCpf key={session.user.id} customerId={session.user.id} onSaved={()=>setWelcomeRefresh(v=>v+1)}/><div className="customer-detail-panel"><p className="store-kicker">SEGURANÇA</p><h2>Sua conta</h2><p>Você pode sair da conta a qualquer momento ou usar a recuperação de senha na tela de login.</p><div className="customer-security-badge"><LockKeyhole size={17}/><span>Autenticação por e-mail e senha</span></div><button className="customer-logout customer-logout-wide" onClick={async()=>{await customerSupabase?.auth.signOut();setSelected(null);}}><LogOut size={16}/> Sair da conta</button></div></div>}
+    :<div className="customer-profile-panel"><div className="customer-detail-panel"><p className="store-kicker">DADOS DA CONTA</p><h2>Meu perfil</h2><div className="customer-form"><label>Nome completo<input value={profileName} onChange={e=>setProfileName(e.target.value)} autoComplete="name"/></label><label>WhatsApp<input value={profilePhone} onChange={e=>setProfilePhone(e.target.value)} autoComplete="tel"/></label><label>Data de nascimento<input type="date" value={profileBirthday} onChange={e=>setProfileBirthday(e.target.value)} autoComplete="bday"/></label><label>E-mail<input value={session.user.email||""} readOnly/></label><label style={{display:"flex",flexDirection:"row",alignItems:"flex-start",gap:10,fontWeight:400,lineHeight:1.5}}><input type="checkbox" checked={marketingConsent} onChange={e=>setMarketingConsent(e.target.checked)} style={{width:18,height:18,marginTop:2,flexShrink:0}}/><span>Quero receber novidades, promoções e ofertas especiais da Violetta, incluindo uma surpresa no meu aniversário. Posso cancelar esse recebimento quando quiser.</span></label><button className="store-primary-cta" onClick={saveProfile} disabled={profileBusy}><Save size={16}/>{profileBusy?"Salvando…":"Salvar dados"}</button></div></div><div className="customer-detail-panel"><p className="store-kicker">BOAS-VINDAS VIOLETTA</p><h2>Meu cupom de primeira compra</h2><p>{welcomeMessage||"Estamos verificando seu benefício."}</p>{welcomeCoupon&&<div className="customer-security-badge"><Gift size={17}/><strong>{welcomeCoupon}</strong><button type="button" onClick={()=>{navigator.clipboard?.writeText(welcomeCoupon);toast.success("Código copiado");}}>Copiar cupom</button></div>}<button type="button" className="secondary" onClick={()=>setWelcomeRefresh(v=>v+1)}>Consultar meu cupom</button></div><CustomerCpf key={session.user.id} customerId={session.user.id} onSaved={()=>setWelcomeRefresh(v=>v+1)}/><div className="customer-detail-panel"><p className="store-kicker">SEGURANÇA</p><h2>Sua conta</h2><p>{connectedGoogle?"Você pode usar sua conta Google para acessar a Violetta. Se precisar, também pode recuperar uma senha no seu e-mail cadastrado.":"Você pode sair da conta a qualquer momento ou usar a recuperação de senha na tela de login."}</p><div className="customer-security-badge"><LockKeyhole size={17}/><span>{connectedGoogle?"Conta vinculada ao Google":"Autenticação por e-mail e senha"}</span></div><button className="customer-logout customer-logout-wide" onClick={async()=>{await customerSupabase?.auth.signOut();setSelected(null);}}><LogOut size={16}/> Sair da conta</button></div></div>}
   </section></main>;
 }

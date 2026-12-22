@@ -280,7 +280,11 @@ export default function Storefront() {
   const customerName = String(customerUser?.user_metadata?.full_name || "").trim();
   const [hasMadeFirstPurchase, setHasMadeFirstPurchase] = useState(() => localStorage.getItem("violetta-first-purchase-made") === "true");
   const [firstPurchaseCheckComplete, setFirstPurchaseCheckComplete] = useState(false);
-  const returnToCheckoutRef = useRef(false);
+  const [googleReturnToCheckout] = useState(() => {
+    if(!window.location.pathname.startsWith("/minha-conta"))return false;
+    try{const resume=sessionStorage.getItem("violetta-google-return-checkout")==="1";sessionStorage.removeItem("violetta-google-return-checkout");return resume;}catch{return false;}
+  });
+  const returnToCheckoutRef = useRef(googleReturnToCheckout);
   const checkoutIdempotencyKey = useRef<string | null>(null);
   const checkoutReservation = useRef<{ fingerprint: string; expiresAt: number; account?: string } | null>(null);
   const checkoutFingerprint = cartFingerprint(cart);
@@ -741,7 +745,7 @@ export default function Storefront() {
     </aside></div>);
 
   if (view === "account") {
-    return <CustomerAccount onBack={() => {
+    return <CustomerAccount returnToCheckout={returnToCheckoutRef.current} onBack={() => {
       if (returnToCheckoutRef.current) {
         returnToCheckoutRef.current = false;
         window.history.pushState({}, "", "/checkout");
