@@ -1149,3 +1149,38 @@
 
 /* Decorações sazonais discretas, ativadas somente pela gestão */
 .violetta-theme-christmas .store-hero-copy::before{content:"✦  ✧  ✦";display:block;color:#b18a4b;letter-spacing:1.2em;margin-bottom:14px;font-size:18px}.violetta-theme-christmas .store-hero-art::after{content:"✧";position:absolute;top:12px;right:22px;color:#e8d39a;font-size:34px;text-shadow:0 0 15px #fff;pointer-events:none}.violetta-theme-newyear .store-hero-copy::before{content:"✦  ✧  ✦";display:block;color:#b18a4b;letter-spacing:1em;margin-bottom:14px}.violetta-theme-romantic .store-hero-copy::before{content:"♡  ♡  ♡";display:block;color:#c9829e;letter-spacing:1em;margin-bottom:14px}
+
+
+/* Vitrine desktop: uma única régua horizontal para as seções da loja. */
+@media (min-width: 981px) {
+  .storefront {
+    --store-desktop-gutter: clamp(24px, 3.2vw, 52px);
+    --store-desktop-content: min(1496px, calc(100% - var(--store-desktop-gutter) - var(--store-desktop-gutter)));
+  }
+  .storefront .store-hero,
+  .storefront .store-values,
+  .storefront .store-category-strip,
+  .storefront .store-featured,
+  .storefront .store-latest,
+  .storefront .store-gifts,
+  .storefront .store-catalog,
+  .storefront .store-editorial,
+  .storefront .store-collection-banner {
+    width: var(--store-desktop-content);
+    max-width: none;
+    margin-inline: auto;
+  }
+  .storefront .store-hero,
+  .storefront .store-values,
+  .storefront .store-category-strip,
+  .storefront .store-featured,
+  .storefront .store-latest,
+  .storefront .store-gifts,
+  .storefront .store-catalog {
+    padding-inline: 0;
+  }
+  .storefront .store-editorial-copy,
+  .storefront .store-collection-banner {
+    padding-inline: clamp(32px, 3vw, 48px);
+  }
+}
